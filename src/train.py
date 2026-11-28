@@ -1,4 +1,11 @@
+import os
 from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+
+# Allow local ./mlruns file store automatically if no tracking URI is set
+os.environ.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")
+os.environ.setdefault("MLFLOW_TRACKING_URI", (ROOT_DIR / "mlruns").as_uri())
 import json
 import joblib
 import mlflow
