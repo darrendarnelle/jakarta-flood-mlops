@@ -33,6 +33,11 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install "dvc[gdrive]==3.67.1"
 
+      - name: Fix OpenSSL Compatibility
+        run: |
+          python -m pip install --upgrade "pyOpenSSL>=26.0.0"
+          python -c "from OpenSSL import crypto; print('OpenSSL import successful')"
+
       - name: Pull Dataset from Google Drive
         env:
           GDRIVE_CREDENTIALS_DATA: ${{ secrets.GDRIVE_CREDENTIALS_DATA }}
