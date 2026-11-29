@@ -13,13 +13,15 @@ permissions:
 
 jobs:
   ml-pipeline:
-    name: CI - Test, Preprocess, Train and Evaluate
+    name: Jakarta Flood MLOps Pipeline
     runs-on: ubuntu-latest
 
     steps:
+      # 1. CHECKOUT REPOSITORY
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      # 2. SETUP PYTHON
       - name: Set Up Python
         uses: actions/setup-python@v5
         with:
@@ -27,88 +29,103 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.txt
 
+      # 3. INSTALL DEPENDENCIES
       - name: Install Dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
           python -m pip install "dvc[gdrive]==3.67.1"
 
+      # 4. FIX OPENSSL COMPATIBILITY
       - name: Fix OpenSSL Compatibility
         run: |
           python -m pip install --upgrade "pyOpenSSL>=26.0.0"
           python -c "from OpenSSL import crypto; print('OpenSSL import successful')"
 
+      # 5. PULL DATASET FROM GOOGLE DRIVE
       - name: Pull Dataset from Google Drive
         env:
           GDRIVE_CREDENTIALS_DATA: ${{ secrets.GDRIVE_CREDENTIALS_DATA }}
         run: |
           dvc pull -v
 
+      # 6. VALIDATE RAW DATASET
       - name: Validate Raw Dataset
         run: |
           if [ ! -s data/raw/data_finish.csv ]; then
-            echo "::error::Dataset data/raw/data_finish.csv is missing or empty."
+            echo "::error::Raw dataset is missing or empty."
             exit 1
           fi
-          echo "Dataset successfully downloaded from DVC."
+          echo "Dataset successfully downloaded."
 
+      # 7. CHECK PYTHON SYNTAX
       - name: Check Python Syntax
         run: python -m compileall -q src tests
 
+      # 8. AUTOMATED TESTS
       - name: Run Automated Tests
         run: python -m pytest -v
 
+      # 9. DATA PREPROCESSING
       - name: Run Data Preprocessing
         run: python src/preprocess.py
 
+      # 10. VALIDATE PROCESSED DATA
       - name: Validate Processed Dataset
         run: |
           if [ ! -s data/processed/train.csv ] || [ ! -s data/processed/test.csv ]; then
-            echo "::error::Preprocessing failed. Train/test files are missing."
+            echo "::error::Processed datasets are missing."
             exit 1
           fi
           echo "Preprocessing completed."
 
-      - name: Train Machine Learning Models
+      # 11. BASELINE MODEL TRAINING
+      - name: Train Baseline Models
         id: train
         run: python src/train.py
 
+      # 12. VALIDATE TRAINING OUTPUTS
       - name: Validate Training Outputs
         run: |
           if [ ! -s training_results.json ] || [ ! -s models/best_flood_model.joblib ]; then
             echo "::error::Training outputs are incomplete."
             exit 1
           fi
-          echo "Training outputs found."
+          echo "Baseline training outputs found."
 
-      - name: Model Quality Gate
+      # 13. BASELINE QUALITY GATE
+      - name: Baseline Model Quality Gate
         id: quality_gate
         env:
           F1_THRESHOLD: "0.30"
           RECALL_THRESHOLD: "0.70"
         run: python src/quality_gate.py
 
-      - name: Upload Rejected Model Report
-        if: always() && steps.train.outcome == 'success' && steps.quality_gate.outcome == 'failure'
-        uses: actions/upload-artifact@v4
-        with:
-          name: rejected-model-report
-          path: |
-            training_results.json
-            reports/quality_gate_report.json
-            reports/training_artifacts/
-          if-no-files-found: warn
-          retention-days: 14
+      # 14. REGISTER APPROVED BASELINE MODEL
+      - name: Register Baseline Model
+        if: steps.quality_gate.outcome == 'success'
+        run: |
+          python src/model_registry.py \
+            --model-path models/best_flood_model.joblib \
+            --source baseline
 
-      - name: Deliver Approved Model
-        if: success() && steps.quality_gate.outcome == 'success'
+      # 15. MONITORING, DRIFT DECISION, RETRAINING AND PROMOTION
+      - name: Run MLOps Monitoring and Retraining Pipeline
+        if: steps.quality_gate.outcome == 'success'
+        run: python src/pipeline.py
+
+      # 16. UPLOAD PIPELINE REPORTS AND ARTIFACTS
+      - name: Upload MLOps Pipeline Artifacts
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: approved-jakarta-flood-model
+          name: jakarta-flood-mlops-results
           path: |
-            models/best_flood_model.joblib
             training_results.json
-            reports/quality_gate_report.json
-            reports/training_artifacts/
-          if-no-files-found: error
+            models/
+            reports/
+            mlflow.db
+            mlruns/
+            data/processed/
+          if-no-files-found: warn
           retention-days: 14
