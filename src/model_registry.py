@@ -5,7 +5,10 @@ from pathlib import Path
 import joblib
 import mlflow
 import mlflow.sklearn
+from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
+
+from mlflow_config import configure_mlflow
 
 
 MODEL_NAME = "JakartaFloodModel"
@@ -16,29 +19,18 @@ TRUSTED_TYPES = [
 ]
 
 
-def configure_mlflow(root: Path):
-    """Menggunakan database MLflow yang sama untuk tracking dan registry."""
-
-    db_path = (root / "mlflow.db").resolve().as_posix()
-    db_uri = f"sqlite:///{db_path}"
-
-    mlflow.set_tracking_uri(db_uri)
-    mlflow.set_registry_uri(db_uri)
-
-    print("MLflow Tracking URI:", db_uri)
-    print("MLflow Registry URI:", db_uri)
-
-    return db_uri
-
-
 def promote_model(root: Path, model_path: Path, source: str):
-    """Log model, register model, dan mengatur alias champion."""
+    """
+    Log model ke MLflow, register model version,
+    dan mengatur alias champion.
+    """
 
     if not model_path.exists():
         raise FileNotFoundError(
             f"Model tidak ditemukan: {model_path}"
         )
 
+    # Gunakan konfigurasi MLflow bersama.
     db_uri = configure_mlflow(root)
 
     client = MlflowClient(
@@ -78,6 +70,7 @@ def promote_model(root: Path, model_path: Path, source: str):
 
         version = str(registered_model.version)
 
+        # Simpan informasi versi model.
         client.set_model_version_tag(
             name=MODEL_NAME,
             version=version,
@@ -92,7 +85,9 @@ def promote_model(root: Path, model_path: Path, source: str):
             value=run.info.run_id
         )
 
-        # Baseline menjadi champion awal jika alias belum ada.
+        promotion_status = "REGISTERED_NOT_PROMOTED"
+
+        # Baseline menjadi champion awal jika belum ada.
         if source == "baseline":
 
             try:
@@ -101,14 +96,14 @@ def promote_model(root: Path, model_path: Path, source: str):
                     CHAMPION_ALIAS
                 )
 
-                promotion_status = "REGISTERED_NOT_PROMOTED"
-
                 print(
                     "\nChampion sudah tersedia:",
                     champion.version
                 )
 
-            except Exception:
+                promotion_status = "REGISTERED_NOT_PROMOTED"
+
+            except MlflowException:
 
                 client.set_registered_model_alias(
                     MODEL_NAME,
@@ -118,8 +113,9 @@ def promote_model(root: Path, model_path: Path, source: str):
 
                 promotion_status = "INITIAL_CHAMPION"
 
-        # Retraining hanya dipromosikan jika pipeline
-        # memanggil script ini setelah Quality Gate APPROVED.
+                print("\nBaseline ditetapkan sebagai initial champion.")
+
+        # Retraining hanya dipromosikan setelah Quality Gate APPROVED.
         elif source == "retraining":
 
             client.set_registered_model_alias(
@@ -129,6 +125,8 @@ def promote_model(root: Path, model_path: Path, source: str):
             )
 
             promotion_status = "PROMOTED"
+
+            print("\nRetraining model berhasil dipromosikan.")
 
         result = {
             "model_name": MODEL_NAME,
