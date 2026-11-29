@@ -20,22 +20,27 @@ RAW_REPORT = REPORT_DIR / "evidently_raw_report.json"
 
 # Monitoring configuration
 P_VALUE_THRESHOLD = 0.05
-DRIFT_THRESHOLD = 0.30
+DRIFT_THRESHOLD = 0.20
 
 
 def load_data():
     """Load and validate reference and current datasets."""
 
     if not REFERENCE_PATH.exists():
-        raise FileNotFoundError(f"Reference not found: {REFERENCE_PATH}")
+        raise FileNotFoundError(
+            f"Reference not found: {REFERENCE_PATH}"
+        )
 
     if not CURRENT_PATH.exists():
-        raise FileNotFoundError(f"Current data not found: {CURRENT_PATH}")
+        raise FileNotFoundError(
+            f"Current data not found: {CURRENT_PATH}"
+        )
 
     reference = pd.read_csv(REFERENCE_PATH)
     current = pd.read_csv(CURRENT_PATH)
 
-    excluded_columns = ["flood", "date"]
+    # Exclude target, date, and station identity
+    excluded_columns = ["flood", "date", "station_id"]
 
     common_columns = [
         col for col in reference.columns
@@ -69,12 +74,15 @@ def detect_drift(reference, current):
     """
 
     results = []
+
     numeric_columns = reference.select_dtypes(
         include="number"
     ).columns.tolist()
 
     if not numeric_columns:
-        raise ValueError("No numerical features available for drift detection.")
+        raise ValueError(
+            "No numerical features available for drift detection."
+        )
 
     for col in numeric_columns:
         reference_values = reference[col].dropna()
@@ -98,7 +106,9 @@ def detect_drift(reference, current):
         })
 
     if not results:
-        raise ValueError("No numerical features could be tested.")
+        raise ValueError(
+            "No numerical features could be tested."
+        )
 
     drifted_features = [
         item["feature"]
