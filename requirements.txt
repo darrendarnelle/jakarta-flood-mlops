@@ -6,3 +6,5 @@ mlflow==3.18.0
 skops==0.16.0
 pytest>=8,<10
 evidently==0.7.19
+scipy
+dvc[gdrive]==3.67.1
