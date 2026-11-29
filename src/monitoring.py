@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 import pandas as pd
+from scipy.stats import ks_2samp
 from evidently import Report
 from evidently.presets import DataDriftPreset
 
@@ -15,45 +16,45 @@ REPORT_DIR = ROOT_DIR / "reports" / "monitoring"
 
 HTML_REPORT = REPORT_DIR / "drift_report.html"
 JSON_REPORT = REPORT_DIR / "drift_report.json"
+RAW_REPORT = REPORT_DIR / "evidently_raw_report.json"
 
-# Minimal 30% fitur harus mengalami drift
+# Monitoring configuration
+P_VALUE_THRESHOLD = 0.05
 DRIFT_THRESHOLD = 0.30
 
 
 def load_data():
-    """Load reference and current datasets."""
+    """Load and validate reference and current datasets."""
 
     if not REFERENCE_PATH.exists():
-        raise FileNotFoundError(
-            f"Reference dataset not found: {REFERENCE_PATH}"
-        )
+        raise FileNotFoundError(f"Reference not found: {REFERENCE_PATH}")
 
     if not CURRENT_PATH.exists():
-        raise FileNotFoundError(
-            f"Current dataset not found: {CURRENT_PATH}"
-        )
+        raise FileNotFoundError(f"Current data not found: {CURRENT_PATH}")
 
     reference = pd.read_csv(REFERENCE_PATH)
     current = pd.read_csv(CURRENT_PATH)
 
-    # Exclude target and date from drift detection
     excluded_columns = ["flood", "date"]
 
-    feature_columns = [
+    common_columns = [
         col for col in reference.columns
         if col in current.columns
         and col not in excluded_columns
     ]
 
-    if not feature_columns:
-        raise ValueError("No common feature columns available.")
+    if not common_columns:
+        raise ValueError("No common features found.")
 
-    reference = reference[feature_columns]
-    current = current[feature_columns]
+    reference = reference[common_columns].copy()
+    current = current[common_columns].copy()
 
-    # Ensure numeric columns have consistent data types
-    for col in feature_columns:
+    # Convert numeric columns consistently
+    for col in common_columns:
         if pd.api.types.is_numeric_dtype(reference[col]):
+            reference[col] = pd.to_numeric(
+                reference[col], errors="coerce"
+            )
             current[col] = pd.to_numeric(
                 current[col], errors="coerce"
             )
@@ -61,51 +62,57 @@ def load_data():
     return reference, current
 
 
-def extract_drift_results(report_data):
-    """Extract drift information from Evidently report."""
+def detect_drift(reference, current):
+    """
+    Detect numerical feature drift using
+    the two-sample Kolmogorov-Smirnov test.
+    """
 
-    metrics = report_data.get("metrics", [])
+    results = []
+    numeric_columns = reference.select_dtypes(
+        include="number"
+    ).columns.tolist()
 
-    drifted_columns = []
-    total_columns = 0
-    drift_share = None
+    if not numeric_columns:
+        raise ValueError("No numerical features available for drift detection.")
 
-    for metric in metrics:
-        result = metric.get("result", {})
+    for col in numeric_columns:
+        reference_values = reference[col].dropna()
+        current_values = current[col].dropna()
 
-        # Search for column-level drift information
-        drift_by_columns = result.get("drift_by_columns")
+        if len(reference_values) < 2 or len(current_values) < 2:
+            continue
 
-        if isinstance(drift_by_columns, dict):
-            total_columns = len(drift_by_columns)
-
-            drifted_columns = [
-                column
-                for column, details in drift_by_columns.items()
-                if isinstance(details, dict)
-                and details.get("drift_detected") is True
-            ]
-
-            if total_columns > 0:
-                drift_share = len(drifted_columns) / total_columns
-
-        # Support a direct drift-share result if provided
-        if drift_share is None:
-            share = result.get("share_of_drifted_columns")
-
-            if share is not None:
-                drift_share = float(share)
-
-    if drift_share is None:
-        raise RuntimeError(
-            "Unable to extract drift results. "
-            "Inspect Evidently report JSON structure."
+        statistic, p_value = ks_2samp(
+            reference_values,
+            current_values
         )
 
+        drift_detected = p_value < P_VALUE_THRESHOLD
+
+        results.append({
+            "feature": col,
+            "ks_statistic": float(statistic),
+            "p_value": float(p_value),
+            "drift_detected": bool(drift_detected)
+        })
+
+    if not results:
+        raise ValueError("No numerical features could be tested.")
+
+    drifted_features = [
+        item["feature"]
+        for item in results
+        if item["drift_detected"]
+    ]
+
+    drift_share = len(drifted_features) / len(results)
+
     return {
-        "drift_share": float(drift_share),
-        "drifted_columns": drifted_columns,
-        "total_columns": total_columns,
+        "total_features_tested": len(results),
+        "drifted_features": drifted_features,
+        "drift_share": drift_share,
+        "feature_results": results
     }
 
 
@@ -119,6 +126,7 @@ def main():
     print(f"Reference rows: {len(reference)}")
     print(f"Current rows: {len(current)}")
 
+    # Run Evidently report
     print("\nRunning Evidently data drift analysis...")
 
     report = Report([
@@ -130,25 +138,24 @@ def main():
         reference_data=reference
     )
 
-    # Save complete Evidently HTML report
     snapshot.save_html(str(HTML_REPORT))
 
-    # Convert Evidently result into JSON-compatible data
-    report_data = snapshot.dict()
+    # Save raw Evidently output
+    raw_data = snapshot.dict()
 
-    # Save raw Evidently report for debugging and auditing
-    raw_report_path = REPORT_DIR / "evidently_raw_report.json"
-
-    raw_report_path.write_text(
-        json.dumps(report_data, indent=2, default=str),
+    RAW_REPORT.write_text(
+        json.dumps(raw_data, indent=2, default=str),
         encoding="utf-8"
     )
 
-    # Extract drift metrics
-    drift_results = extract_drift_results(report_data)
+    print("Evidently HTML report saved.")
+
+    # Run statistical drift detection
+    print("\nRunning statistical drift detection...")
+
+    drift_results = detect_drift(reference, current)
 
     drift_share = drift_results["drift_share"]
-    drifted_columns = drift_results["drifted_columns"]
 
     # IF-ELSE decision
     if drift_share >= DRIFT_THRESHOLD:
@@ -158,24 +165,23 @@ def main():
         status = "NO DRIFT"
         retraining_required = False
 
-    # Monitoring summary
     monitoring_result = {
         "status": status,
         "retraining_required": retraining_required,
+        "method": "Kolmogorov-Smirnov two-sample test",
+        "p_value_threshold": P_VALUE_THRESHOLD,
         "drift_share": round(drift_share, 4),
         "drift_threshold": DRIFT_THRESHOLD,
-        "total_features": drift_results["total_columns"],
-        "drifted_features": drifted_columns,
+        "total_features_tested": drift_results["total_features_tested"],
+        "drifted_features": drift_results["drifted_features"],
+        "feature_results": drift_results["feature_results"],
         "reference_rows": len(reference),
         "current_rows": len(current),
-        "modified_features_in_simulation": [
-            "RR",
-            "RH_avg"
-        ],
+        "modified_features_in_simulation": ["RR", "RH_avg"],
         "target_column": "flood",
         "target_modified": False,
         "html_report": str(HTML_REPORT),
-        "raw_report": str(raw_report_path)
+        "raw_report": str(RAW_REPORT)
     }
 
     JSON_REPORT.write_text(
@@ -196,8 +202,8 @@ def main():
         print("Action: Existing model remains in use.")
 
     print("\nMonitoring completed successfully.")
-    print(f"HTML report : {HTML_REPORT}")
-    print(f"JSON report : {JSON_REPORT}")
+    print(f"HTML report: {HTML_REPORT}")
+    print(f"JSON report: {JSON_REPORT}")
 
 
 if __name__ == "__main__":
