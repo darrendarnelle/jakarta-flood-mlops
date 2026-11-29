@@ -4,52 +4,31 @@ import subprocess
 import sys
 from pathlib import Path
 
+from mlflow.tracking import MlflowClient
+
+from mlflow_config import configure_mlflow
+
+
 ROOT_DIR = Path(__file__).resolve().parent.parent
 PYTHON = sys.executable
 
 MONITORING_SCRIPT = ROOT_DIR / "src" / "monitoring.py"
 RETRAINING_SCRIPT = ROOT_DIR / "src" / "train2.py"
-QUALITY_GATE_SCRIPT = (
-    ROOT_DIR / "src" / "retraining_quality_gate.py"
-)
+QUALITY_GATE_SCRIPT = ROOT_DIR / "src" / "retraining_quality_gate.py"
 REGISTRY_SCRIPT = ROOT_DIR / "src" / "model_registry.py"
 
-MONITORING_REPORT = (
-    ROOT_DIR
-    / "reports"
-    / "monitoring"
-    / "drift_report.json"
-)
+MONITORING_REPORT = ROOT_DIR / "reports" / "monitoring" / "drift_report.json"
+QUALITY_REPORT = ROOT_DIR / "reports" / "retraining" / "quality_gate_report.json"
+RETRAINED_MODEL = ROOT_DIR / "models" / "retraining" / "best_flood_model_retrained.joblib"
+PIPELINE_REPORT = ROOT_DIR / "reports" / "pipeline" / "pipeline_report.json"
 
-QUALITY_REPORT = (
-    ROOT_DIR
-    / "reports"
-    / "retraining"
-    / "quality_gate_report.json"
-)
-
-RETRAINED_MODEL = (
-    ROOT_DIR
-    / "models"
-    / "retraining"
-    / "best_flood_model_retrained.joblib"
-)
-
-PIPELINE_REPORT = (
-    ROOT_DIR
-    / "reports"
-    / "pipeline"
-    / "pipeline_report.json"
-)
+MODEL_NAME = "JakartaFloodModel"
+CHAMPION_ALIAS = "champion"
 
 
 def run_script(script_path: Path, args=None):
-    """Run a Python script and stop if it fails."""
-
     if not script_path.exists():
-        raise FileNotFoundError(
-            f"Script not found: {script_path}"
-        )
+        raise FileNotFoundError(f"Script not found: {script_path}")
 
     command = [PYTHON, str(script_path)]
 
@@ -58,35 +37,34 @@ def run_script(script_path: Path, args=None):
 
     print("\nExecuting:", script_path.name)
 
-    subprocess.run(
-        command,
-        cwd=ROOT_DIR,
-        check=True,
-    )
+    subprocess.run(command, cwd=ROOT_DIR, check=True)
 
 
 def read_json(path: Path):
-    """Read a JSON report."""
-
     if not path.exists():
-        raise FileNotFoundError(
-            f"Report not found: {path}"
-        )
+        raise FileNotFoundError(f"Report not found: {path}")
 
     with path.open("r", encoding="utf-8") as file:
         return json.load(file)
 
 
-def load_monitoring_result():
-    """Read the latest monitoring decision."""
+def get_champion_version():
+    db_uri = configure_mlflow(ROOT_DIR)
 
-    return read_json(MONITORING_REPORT)
+    client = MlflowClient(
+        tracking_uri=db_uri,
+        registry_uri=db_uri,
+    )
 
+    try:
+        champion = client.get_model_version_by_alias(
+            MODEL_NAME,
+            CHAMPION_ALIAS,
+        )
+        return str(champion.version)
 
-def load_quality_result():
-    """Read the retraining quality gate result."""
-
-    return read_json(QUALITY_REPORT)
+    except Exception:
+        return None
 
 
 def main():
@@ -113,16 +91,14 @@ def main():
 
         run_script(MONITORING_SCRIPT)
 
-        monitoring_result = load_monitoring_result()
+        monitoring_result = read_json(MONITORING_REPORT)
 
         drift_detected = monitoring_result.get(
             "retraining_required",
             False,
         )
 
-        report["monitoring_status"] = monitoring_result.get(
-            "status"
-        )
+        report["monitoring_status"] = monitoring_result.get("status")
 
         # STEP 2: DRIFT DECISION
         print("\n[STEP 2] DRIFT DECISION")
@@ -136,8 +112,7 @@ def main():
             report["action"] = "KEEP_CURRENT_MODEL"
 
         else:
-            print("Drift detected!")
-            print("Retraining is required.")
+            print("Drift detected. Retraining is required.")
 
             # STEP 3: MODEL RETRAINING
             print("\n[STEP 3] MODEL RETRAINING")
@@ -152,27 +127,25 @@ def main():
             # STEP 4: RETRAINING QUALITY GATE
             print("\n[STEP 4] RETRAINING QUALITY GATE")
 
+            # Remove previous report so stale results cannot be reused.
+            if QUALITY_REPORT.exists():
+                QUALITY_REPORT.unlink()
+
             try:
                 run_script(QUALITY_GATE_SCRIPT)
 
             except subprocess.CalledProcessError:
-                # REJECTED is an expected quality decision.
-                print("Retraining Quality Gate rejected the model.")
+                print("Quality Gate returned a non-zero exit code.")
 
-            quality_result = load_quality_result()
+            quality_result = read_json(QUALITY_REPORT)
 
-            report["quality_gate_status"] = (
-                quality_result.get("status")
+            report["quality_gate_status"] = quality_result.get("status")
+            report["model_promotion_allowed"] = quality_result.get(
+                "promotion_allowed",
+                False,
             )
 
-            report["model_promotion_allowed"] = (
-                quality_result.get(
-                    "promotion_allowed",
-                    False,
-                )
-            )
-
-            # STEP 5: MODEL REGISTRY AND PROMOTION
+            # STEP 5: MODEL REGISTRY
             if report["model_promotion_allowed"]:
                 print("\n[STEP 5] MODEL REGISTRY PROMOTION")
 
@@ -191,31 +164,39 @@ def main():
                     ],
                 )
 
+                # Verify the champion alias from MLflow itself.
+                champion_version = get_champion_version()
+
+                if champion_version is None:
+                    raise RuntimeError(
+                        "Model registered, but champion alias could not be verified."
+                    )
+
                 report["model_registry_status"] = "PROMOTED"
-                report["registered_model"] = "JakartaFloodModel"
-                report["active_model_alias"] = "champion"
+                report["registered_model"] = MODEL_NAME
+                report["registered_model_version"] = champion_version
+                report["active_model_alias"] = CHAMPION_ALIAS
                 report["action"] = "PROMOTE_RETRAINED_MODEL"
 
-                print(
-                    "Approved model is now the champion model."
-                )
+                print("Verified champion version:", champion_version)
 
             else:
                 print("\n[STEP 5] MODEL PROMOTION REJECTED")
                 print("Previous champion model remains active.")
 
                 report["model_registry_status"] = "UNCHANGED"
+                report["registered_model"] = MODEL_NAME
+                report["registered_model_version"] = get_champion_version()
+                report["active_model_alias"] = (
+                    CHAMPION_ALIAS
+                    if report["registered_model_version"] is not None
+                    else None
+                )
                 report["action"] = "KEEP_BASELINE_MODEL"
 
             report["pipeline_status"] = "COMPLETED"
 
-    except (
-        FileNotFoundError,
-        ValueError,
-        json.JSONDecodeError,
-        subprocess.CalledProcessError,
-    ) as error:
-
+    except Exception as error:
         report["pipeline_status"] = "ERROR"
         report["error"] = str(error)
 
@@ -235,7 +216,6 @@ def main():
         print("\n" + "=" * 55)
         print("PIPELINE FINAL RESULT")
         print("=" * 55)
-
         print(json.dumps(report, indent=2))
 
         print("\nPipeline report saved:")
