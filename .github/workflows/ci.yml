@@ -1,3 +1,4 @@
+
 name: Jakarta Flood MLOps CI-CD
 
 on:
@@ -30,12 +31,13 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
+          python -m pip install "dvc[gdrive]==3.67.1"
 
-      - name: Check Python Syntax
-        run: python -m compileall -q src tests
-
-      - name: Run Automated Tests
-        run: python -m pytest -v
+      - name: Pull Dataset from Google Drive
+        env:
+          GDRIVE_CREDENTIALS_DATA: ${{ secrets.GDRIVE_CREDENTIALS_DATA }}
+        run: |
+          dvc pull -v
 
       - name: Validate Raw Dataset
         run: |
@@ -43,7 +45,13 @@ jobs:
             echo "::error::Dataset data/raw/data_finish.csv is missing or empty."
             exit 1
           fi
-          echo "Dataset found."
+          echo "Dataset successfully downloaded from DVC."
+
+      - name: Check Python Syntax
+        run: python -m compileall -q src tests
+
+      - name: Run Automated Tests
+        run: python -m pytest -v
 
       - name: Run Data Preprocessing
         run: python src/preprocess.py
