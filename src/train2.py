@@ -8,6 +8,8 @@ import mlflow
 import mlflow.sklearn
 import pandas as pd
 
+from mlflow_config import configure_mlflow
+
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.metrics import (
@@ -95,6 +97,8 @@ def run_baseline(root: Path):
     Uses the existing processed train and test datasets.
     """
 
+    configure_mlflow(root)
+
     train_path = (
         root / "data" / "processed" / "train.csv"
     )
@@ -162,6 +166,8 @@ def run_retraining(root: Path):
     Retrain Random Forest using simulated current data.
     Baseline model and results remain untouched.
     """
+
+    configure_mlflow(root)
 
     from preprocess import preprocess_dataframe
 
