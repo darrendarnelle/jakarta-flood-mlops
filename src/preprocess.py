@@ -1,4 +1,6 @@
-﻿from pathlib import Path
+﻿import hashlib
+import json
+from pathlib import Path
 import numpy as np
 import pandas as pd
 from sklearn.model_selection import train_test_split
@@ -16,6 +18,14 @@ NUMERIC_WEATHER_COLS = [
 ]
 CATEGORICAL_COLS = ["ddd_car", "station_name", "region_name"]
 TARGET_COL = "flood"
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(8192), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def preprocess_dataframe(df: pd.DataFrame) -> pd.DataFrame:
@@ -67,13 +77,32 @@ def main() -> None:
         stratify=processed[TARGET_COL],
     )
 
-    processed.to_csv(processed_dir / "processed_flood.csv", index=False)
-    train_df.to_csv(processed_dir / "train.csv", index=False)
-    test_df.to_csv(processed_dir / "test.csv", index=False)
+    processed_path = processed_dir / "processed_flood.csv"
+    train_path = processed_dir / "train.csv"
+    test_path = processed_dir / "test.csv"
+
+    processed.to_csv(processed_path, index=False)
+    train_df.to_csv(train_path, index=False)
+    test_df.to_csv(test_path, index=False)
+
+    manifest = {
+        "raw_file": str(raw_path.relative_to(root)),
+        "raw_sha256": sha256_file(raw_path),
+        "raw_rows": len(df),
+        "processed_rows": len(processed),
+        "train_rows": len(train_df),
+        "test_rows": len(test_df),
+        "processed_sha256": sha256_file(processed_path),
+        "train_sha256": sha256_file(train_path),
+        "test_sha256": sha256_file(test_path),
+    }
+    manifest_path = processed_dir / "dataset_manifest.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
     print(f"Processed shape: {processed.shape}")
     print(f"Train shape: {train_df.shape} | Test shape: {test_df.shape}")
     print("Target distribution (train):\n", train_df[TARGET_COL].value_counts(normalize=True).round(3))
+    print(f"Manifest saved: {manifest_path.relative_to(root)} (raw SHA-256: {manifest['raw_sha256'][:12]}...)")
 
 
 if __name__ == "__main__":

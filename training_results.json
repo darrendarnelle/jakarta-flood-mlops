@@ -2,6 +2,17 @@
   "best_model": "logistic_regression",
   "best_f1_score": 0.35135135135135137,
   "saved_model_path": "models\\best_flood_model.joblib",
+  "dataset": {
+    "raw_file": "data\\raw\\data_finish.csv",
+    "raw_sha256": "6c3f0898bc5b9706c5ab6309b478d707b15bc1815be972b430bc51a74f5c54e2",
+    "raw_rows": 6308,
+    "processed_rows": 6308,
+    "train_rows": 5046,
+    "test_rows": 1262,
+    "processed_sha256": "56c160bae5f79b43a761c09f3a0c967046c4030d3a260448216897506c6f98d6",
+    "train_sha256": "bb530994233ecd829be173299976932189fccea1eeb90b6e00362b4f676fd7b6",
+    "test_sha256": "13cc9ec9f857e0b54f96d8e3a90da88f23b93c91a50a340dc8d667567dd5c3c9"
+  },
   "models": {
     "logistic_regression": {
       "accuracy": 0.7717908082408875,

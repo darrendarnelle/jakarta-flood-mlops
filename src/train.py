@@ -59,13 +59,24 @@ def evaluate_model(model: Pipeline, X_test: pd.DataFrame, y_test: pd.Series) -> 
 
 def main() -> None:
     root = Path(__file__).resolve().parent.parent
-    train_path = root / "data" / "processed" / "train.csv"
-    test_path = root / "data" / "processed" / "test.csv"
+    processed_dir = root / "data" / "processed"
+    train_path = processed_dir / "train.csv"
+    test_path = processed_dir / "test.csv"
+    manifest_path = processed_dir / "dataset_manifest.json"
 
     if not train_path.exists() or not test_path.exists():
         raise FileNotFoundError(
             f"Processed datasets not found. Run preprocess.py first so {train_path} and {test_path} exist."
         )
+
+    dataset_manifest = (
+        json.loads(manifest_path.read_text(encoding="utf-8"))
+        if manifest_path.exists()
+        else {}
+    )
+    raw_dataset_sha256 = dataset_manifest.get("raw_sha256", "unknown")
+    train_dataset_sha256 = dataset_manifest.get("train_sha256", "unknown")
+    test_dataset_sha256 = dataset_manifest.get("test_sha256", "unknown")
 
     train_df = pd.read_csv(train_path)
     test_df = pd.read_csv(test_path)
@@ -161,6 +172,9 @@ def main() -> None:
                 "train_rows": len(X_train),
                 "test_rows": len(X_test),
                 "feature_count": X_train.shape[1],
+                "raw_dataset_sha256": raw_dataset_sha256,
+                "train_dataset_sha256": train_dataset_sha256,
+                "test_dataset_sha256": test_dataset_sha256,
             })
             mlflow.log_metrics(metrics)
 
@@ -200,12 +214,14 @@ def main() -> None:
         "best_model": best_model_name,
         "best_f1_score": best_f1,
         "saved_model_path": str(best_model_path.relative_to(root)),
+        "dataset": dataset_manifest,
         "models": results_summary,
     }
     summary_path = root / "training_results.json"
     summary_path.write_text(json.dumps(summary_payload, indent=2), encoding="utf-8")
 
     print(f"\nBest model: {best_model_name} (F1={best_f1:.4f})")
+    print(f"Raw dataset SHA-256: {raw_dataset_sha256}")
     print(f"Saved model to: {best_model_path}")
     print(f"Saved summary to: {summary_path}")
 
