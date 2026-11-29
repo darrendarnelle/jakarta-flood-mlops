@@ -1,0 +1,81 @@
+
+name: Jakarta Flood MLOps Monitoring and Retraining
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  monitoring-retraining:
+    name: Monitor, Retrain and Validate Model
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set Up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Validate Original Dataset
+        run: |
+          if [ ! -s data/raw/data_finish.csv ]; then
+            echo "::error::Original dataset is missing."
+            exit 1
+          fi
+          echo "Original dataset found."
+
+      - name: Generate Simulated Monitoring Data
+        run: python src/simulate_drift.py
+
+      - name: Validate Monitoring Datasets
+        run: |
+          if [ ! -s data/monitoring/reference.csv ]; then
+            echo "::error::Reference dataset missing."
+            exit 1
+          fi
+
+          if [ ! -s data/monitoring/current_simulated.csv ]; then
+            echo "::error::Simulated current dataset missing."
+            exit 1
+          fi
+
+          echo "Monitoring datasets generated successfully."
+
+      - name: Run Complete MLOps Pipeline
+        run: python src/pipeline.py
+
+      - name: Display Pipeline Result
+        if: always()
+        run: |
+          if [ -f reports/pipeline/pipeline_report.json ]; then
+            cat reports/pipeline/pipeline_report.json
+          else
+            echo "Pipeline report was not generated."
+          fi
+
+      - name: Upload Monitoring and Retraining Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jakarta-flood-monitoring-retraining-results
+          path: |
+            reports/monitoring/
+            reports/retraining/
+            reports/pipeline/
+            models/retraining/
+            mlruns/
+          if-no-files-found: warn
+          retention-days: 14
