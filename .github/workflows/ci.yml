@@ -1,0 +1,101 @@
+name: Jakarta Flood MLOps CI-CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ml-pipeline:
+    name: CI - Test, Preprocess, Train and Evaluate
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set Up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Check Python Syntax
+        run: python -m compileall -q src tests
+
+      - name: Run Automated Tests
+        run: python -m pytest -v
+
+      - name: Validate Raw Dataset
+        run: |
+          if [ ! -s data/raw/data_finish.csv ]; then
+            echo "::error::Dataset data/raw/data_finish.csv is missing or empty."
+            exit 1
+          fi
+          echo "Dataset found."
+
+      - name: Run Data Preprocessing
+        run: python src/preprocess.py
+
+      - name: Validate Processed Dataset
+        run: |
+          if [ ! -s data/processed/train.csv ] || [ ! -s data/processed/test.csv ]; then
+            echo "::error::Preprocessing failed. Train/test files are missing."
+            exit 1
+          fi
+          echo "Preprocessing completed."
+
+      - name: Train Machine Learning Models
+        id: train
+        run: python src/train.py
+
+      - name: Validate Training Outputs
+        run: |
+          if [ ! -s training_results.json ] || [ ! -s models/best_flood_model.joblib ]; then
+            echo "::error::Training outputs are incomplete."
+            exit 1
+          fi
+          echo "Training outputs found."
+
+      - name: Model Quality Gate
+        id: quality_gate
+        env:
+          F1_THRESHOLD: "0.30"
+          RECALL_THRESHOLD: "0.70"
+        run: python src/quality_gate.py
+
+      - name: Upload Rejected Model Report
+        if: always() && steps.train.outcome == 'success' && steps.quality_gate.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rejected-model-report
+          path: |
+            training_results.json
+            reports/quality_gate_report.json
+            reports/training_artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Deliver Approved Model
+        if: success() && steps.quality_gate.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: approved-jakarta-flood-model
+          path: |
+            models/best_flood_model.joblib
+            training_results.json
+            reports/quality_gate_report.json
+            reports/training_artifacts/
+          if-no-files-found: error
+          retention-days: 14
