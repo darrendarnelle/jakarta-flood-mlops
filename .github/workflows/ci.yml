@@ -47,15 +47,39 @@ jobs:
         env:
           GDRIVE_CREDENTIALS_DATA: ${{ secrets.GDRIVE_CREDENTIALS_DATA }}
         run: |
+          echo "=== DVC VERSION ==="
+          dvc --version
+
+          echo "=== DVC PULL ==="
           dvc pull -v
 
-      # 6. VALIDATE RAW DATASET
+      # 6. DEBUG AND VALIDATE RAW DATASET
       - name: Validate Raw Dataset
         run: |
+          echo "=== WORKING DIRECTORY ==="
+          pwd
+
+          echo "=== RAW DIRECTORY ==="
+          ls -lah data/raw/ || true
+
+          echo "=== DVC FILE ==="
+          cat data/raw/data_finish.csv.dvc
+
+          echo "=== DATASET CHECK ==="
+          if [ -f data/raw/data_finish.csv ]; then
+            echo "FILE EXISTS"
+            stat data/raw/data_finish.csv
+            wc -c data/raw/data_finish.csv
+          else
+            echo "FILE DOES NOT EXIST"
+          fi
+
+          echo "=== FINAL VALIDATION ==="
           if [ ! -s data/raw/data_finish.csv ]; then
             echo "::error::Raw dataset is missing or empty."
             exit 1
           fi
+
           echo "Dataset successfully downloaded."
 
       # 7. CHECK PYTHON SYNTAX
@@ -73,11 +97,15 @@ jobs:
       # 10. VALIDATE PROCESSED DATA
       - name: Validate Processed Dataset
         run: |
+          echo "=== PROCESSED DIRECTORY ==="
+          ls -lah data/processed/ || true
+
           if [ ! -s data/processed/train.csv ] || [ ! -s data/processed/test.csv ]; then
-            echo "::error::Processed datasets are missing."
+            echo "::error::Processed datasets are missing or empty."
             exit 1
           fi
-          echo "Preprocessing completed."
+
+          echo "Preprocessing completed successfully."
 
       # 11. BASELINE MODEL TRAINING
       - name: Train Baseline Models
@@ -91,6 +119,7 @@ jobs:
             echo "::error::Training outputs are incomplete."
             exit 1
           fi
+
           echo "Baseline training outputs found."
 
       # 13. BASELINE QUALITY GATE
