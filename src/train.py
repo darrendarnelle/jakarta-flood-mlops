@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from mlflow_config import configure_mlflow
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 
@@ -150,7 +151,7 @@ def main() -> None:
         ]),
     }
 
-    mlflow.set_tracking_uri((root / "mlruns").as_uri())
+    configure_mlflow(root)
     mlflow.set_experiment("jakarta-flood-prediction")
 
     results_summary = {}
