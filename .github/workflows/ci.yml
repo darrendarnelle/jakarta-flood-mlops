@@ -1,4 +1,3 @@
-
 name: Jakarta Flood MLOps CI-CD
 
 on:
@@ -17,6 +16,7 @@ jobs:
   ml-pipeline:
     name: Jakarta Flood MLOps Pipeline
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       # 1. CHECKOUT REPOSITORY
@@ -36,13 +36,14 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
-          python -m pip install "dvc[gdrive]==3.67.1"
+          python -m pip install --force-reinstall "pyOpenSSL==24.2.1" "cryptography<44"
 
-      # 4. FIX OPENSSL COMPATIBILITY
-      - name: Fix OpenSSL Compatibility
+      # 4. VERIFY OPENSSL COMPATIBILITY
+      - name: Verify OpenSSL Compatibility
         run: |
-          python -m pip install --upgrade "pyOpenSSL>=26.0.0"
-          python -c "from OpenSSL import crypto; print('OpenSSL import successful')"
+          python -c "import OpenSSL; print('pyOpenSSL:', OpenSSL.__version__)"
+          python -c "import cryptography; print('cryptography:', cryptography.__version__)"
+          python -c "from OpenSSL import crypto; assert hasattr(crypto, 'sign'), 'OpenSSL.crypto.sign is missing'; print('OpenSSL crypto.sign: OK')"
 
       # 5. PULL DATASET FROM GOOGLE DRIVE
       - name: Pull Dataset from Google Drive
@@ -55,7 +56,7 @@ jobs:
           echo "=== DVC PULL ==="
           dvc pull -v
 
-      # 6. DEBUG AND VALIDATE RAW DATASET
+      # 6. VALIDATE RAW DATASET
       - name: Validate Raw Dataset
         run: |
           echo "=== WORKING DIRECTORY ==="
@@ -68,15 +69,6 @@ jobs:
           cat data/raw/data_finish.csv.dvc
 
           echo "=== DATASET CHECK ==="
-          if [ -f data/raw/data_finish.csv ]; then
-            echo "FILE EXISTS"
-            stat data/raw/data_finish.csv
-            wc -c data/raw/data_finish.csv
-          else
-            echo "FILE DOES NOT EXIST"
-          fi
-
-          echo "=== FINAL VALIDATION ==="
           if [ ! -s data/raw/data_finish.csv ]; then
             echo "::error::Raw dataset is missing or empty."
             exit 1
@@ -111,7 +103,6 @@ jobs:
 
       # 11. BASELINE MODEL TRAINING
       - name: Train Baseline Models
-        id: train
         run: python src/train.py
 
       # 12. VALIDATE TRAINING OUTPUTS
@@ -132,7 +123,7 @@ jobs:
           RECALL_THRESHOLD: "0.70"
         run: python src/quality_gate.py
 
-      # 14. REGISTER APPROVED BASELINE MODEL
+      # 14. REGISTER BASELINE MODEL
       - name: Register Baseline Model
         if: steps.quality_gate.outcome == 'success'
         run: |
@@ -140,12 +131,12 @@ jobs:
             --model-path models/best_flood_model.joblib \
             --source baseline
 
-      # 15. MONITORING, DRIFT DECISION, RETRAINING AND PROMOTION
+      # 15. MONITORING AND RETRAINING PIPELINE
       - name: Run MLOps Monitoring and Retraining Pipeline
         if: steps.quality_gate.outcome == 'success'
         run: python src/pipeline.py
 
-      # 16. UPLOAD PIPELINE REPORTS AND ARTIFACTS
+      # 16. UPLOAD ARTIFACTS
       - name: Upload MLOps Pipeline Artifacts
         if: always()
         uses: actions/upload-artifact@v4
