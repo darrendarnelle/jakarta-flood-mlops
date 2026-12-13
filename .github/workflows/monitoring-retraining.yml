@@ -30,7 +30,10 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
-          python -m pip install --upgrade "pyOpenSSL>=26.0.0"
+          # newest pyOpenSSL that still has crypto.sign() (needed for the
+          # Google service account login) and works with cryptography
+          python -m pip install "pyOpenSSL==24.2.1"
+          python -c "from OpenSSL import crypto; assert hasattr(crypto, 'sign')"
 
       # The raw CSV is versioned with DVC and is NOT in git.
       - name: Pull Dataset from Google Drive
