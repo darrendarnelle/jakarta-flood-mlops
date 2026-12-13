@@ -37,11 +37,14 @@ uvicorn src.api:app --port 8000
 ## Run the published image
 
 ```bash
-docker run -p 8000:8000 ghcr.io/<owner>/<repo>:latest
-curl http://localhost:8000/health
+docker pull ghcr.io/darrendarnelle/jakarta-flood-mlops:latest
+
+docker run -d --name jakarta-flood-api -p 8000:8000 ghcr.io/darrendarnelle/jakarta-flood-mlops:latest
 ```
 
-Docs: http://localhost:8000/docs
+API: http://localhost:8000
+Swagger UI: http://localhost:8000/docs
+Health check: http://localhost:8000/health
 
 ## Deployment
 
