@@ -1,14 +1,27 @@
-
-
+import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
+
 ROOT_DIR = Path(__file__).resolve().parent.parent
 
-# Quality Gate thresholds
-F1_THRESHOLD = 0.30
-RECALL_THRESHOLD = 0.70
+F1_THRESHOLD = float(
+    os.getenv("F1_THRESHOLD", "0.30")
+)
+
+RECALL_THRESHOLD = float(
+    os.getenv("RECALL_THRESHOLD", "0.70")
+)
+
+MAX_F1_DROP = float(
+    os.getenv("MAX_F1_DROP", "0.01")
+)
+
+MAX_RECALL_DROP = float(
+    os.getenv("MAX_RECALL_DROP", "0.01")
+)
 
 RESULTS_PATH = (
     ROOT_DIR
@@ -32,56 +45,105 @@ REPORT_PATH = (
 )
 
 
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+
+    with path.open("rb") as file:
+        for chunk in iter(lambda: file.read(8192), b""):
+            digest.update(chunk)
+
+    return digest.hexdigest()
+
+
 def evaluate_retraining_quality(results: dict) -> dict:
-    """Evaluate retrained model against quality thresholds."""
+    candidate = results["models"]["random_forest"]
+    champion = results["champion_metrics"]
 
-    best_model = results.get("best_model")
-    models = results.get("models", {})
+    candidate_f1 = float(candidate["f1_score"])
+    candidate_recall = float(candidate["recall"])
 
-    if not best_model or best_model not in models:
+    champion_f1 = float(champion["f1_score"])
+    champion_recall = float(champion["recall"])
+
+    f1_threshold_passed = (
+        candidate_f1 >= F1_THRESHOLD
+    )
+
+    recall_threshold_passed = (
+        candidate_recall >= RECALL_THRESHOLD
+    )
+
+    f1_comparison_passed = (
+        candidate_f1 >= champion_f1 - MAX_F1_DROP
+    )
+
+    recall_comparison_passed = (
+        candidate_recall >= champion_recall - MAX_RECALL_DROP
+    )
+
+    actual_hash = sha256_file(MODEL_PATH)
+    expected_hash = results["model_sha256"]
+
+    hash_passed = actual_hash == expected_hash
+
+    evaluation_passed = (
+        results.get("evaluation", {}).get("same_test_set")
+        is True
+    )
+
+    champion_version = results.get("champion_version")
+
+    if not champion_version:
         raise ValueError(
-            "Retrained model metrics are missing."
+            "Champion version is missing from evaluation results."
         )
 
-    metrics = models[best_model]
+    checks = {
+        "f1_threshold_passed": f1_threshold_passed,
+        "recall_threshold_passed": recall_threshold_passed,
+        "f1_comparison_passed": f1_comparison_passed,
+        "recall_comparison_passed": recall_comparison_passed,
+        "model_hash_passed": hash_passed,
+        "same_test_set_passed": evaluation_passed,
+    }
 
-    f1 = float(metrics["f1_score"])
-    recall = float(metrics["recall"])
-
-    f1_passed = f1 >= F1_THRESHOLD
-    recall_passed = recall >= RECALL_THRESHOLD
-
-    approved = f1_passed and recall_passed
+    approved = all(checks.values())
 
     return {
         "status": "APPROVED" if approved else "REJECTED",
-        "best_model": best_model,
-        "metrics": {
-            "f1_score": f1,
-            "recall": recall,
+        "promotion_allowed": approved,
+        "champion_version_at_evaluation": str(
+            champion_version
+        ),
+        "model_sha256": actual_hash,
+        "candidate_metrics": {
+            "f1_score": candidate_f1,
+            "recall": candidate_recall,
+        },
+        "champion_metrics": {
+            "f1_score": champion_f1,
+            "recall": champion_recall,
         },
         "thresholds": {
-            "f1_score": F1_THRESHOLD,
-            "recall": RECALL_THRESHOLD,
+            "minimum_f1": F1_THRESHOLD,
+            "minimum_recall": RECALL_THRESHOLD,
+            "maximum_f1_drop": MAX_F1_DROP,
+            "maximum_recall_drop": MAX_RECALL_DROP,
         },
-        "checks": {
-            "f1_passed": f1_passed,
-            "recall_passed": recall_passed,
-        },
-        "promotion_allowed": approved,
+        "checks": checks,
     }
 
 
 def main():
     try:
-        if not RESULTS_PATH.exists():
+        if not RESULTS_PATH.is_file():
             raise FileNotFoundError(
                 "Retraining results not found."
             )
 
-        if not MODEL_PATH.exists():
+        if not MODEL_PATH.is_file():
             raise FileNotFoundError(
-                "Retrained model file not found."
+                "Retrained model artifact not found."
             )
 
         results = json.loads(
@@ -90,12 +152,7 @@ def main():
 
         report = evaluate_retraining_quality(results)
 
-    except (
-        OSError,
-        ValueError,
-        KeyError,
-        TypeError,
-    ) as error:
+    except Exception as error:
         report = {
             "status": "ERROR",
             "reason": str(error),
@@ -117,17 +174,10 @@ def main():
 
     if report["status"] == "APPROVED":
         print("\nQUALITY GATE PASSED.")
-        print("Retrained model is approved for promotion.")
         sys.exit(0)
 
-    if report["status"] == "REJECTED":
-        print("\nQUALITY GATE FAILED.")
-        print("Retrained model is not approved.")
-        print("Existing baseline model remains unchanged.")
-        sys.exit(1)
-
-    print("\nQUALITY GATE ERROR.")
-    print("Model promotion is blocked.")
+    print("\nQUALITY GATE FAILED.")
+    print("Existing champion will remain active.")
     sys.exit(1)
 
 
