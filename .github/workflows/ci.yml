@@ -1,4 +1,3 @@
-
 name: Jakarta Flood MLOps CI-CD
 
 on:
@@ -37,10 +36,13 @@ jobs:
           python -m pip install "dvc[gdrive]==3.67.1"
 
       # 4. FIX OPENSSL COMPATIBILITY
+      # dvc-gdrive pulls an old pyOpenSSL that breaks with new cryptography,
+      # but pyOpenSSL >= 24.3 removed crypto.sign(), which the Google service
+      # account login needs. 24.2.1 is the newest release that has both.
       - name: Fix OpenSSL Compatibility
         run: |
-          python -m pip install --upgrade "pyOpenSSL>=26.0.0"
-          python -c "from OpenSSL import crypto; print('OpenSSL import successful')"
+          python -m pip install "pyOpenSSL==24.2.1"
+          python -c "from OpenSSL import crypto; assert hasattr(crypto, 'sign'); print('OpenSSL import successful')"
 
       # 5. PULL DATASET FROM GOOGLE DRIVE
       - name: Pull Dataset from Google Drive
