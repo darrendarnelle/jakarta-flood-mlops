@@ -262,7 +262,7 @@ def main():
                 report["active_model_alias"] = (
                     CHAMPION_ALIAS if champion_version is not None else None
                 )
-                report["action"] = "KEEP_CURRENT_MODEL"
+                report["action"] = "KEEP_BASELINE_MODEL"
 
             report["pipeline_status"] = "COMPLETED"
 
