@@ -1,0 +1,291 @@
+
+name: Jakarta Flood MLOps CI-CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ml-pipeline:
+    name: Jakarta Flood MLOps Pipeline
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1. CHECKOUT REPOSITORY
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      # 2. SETUP PYTHON
+      - name: Set Up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      # 3. INSTALL DEPENDENCIES
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install "dvc[gdrive]==3.67.1"
+
+      # 4. FIX OPENSSL COMPATIBILITY
+      - name: Fix OpenSSL Compatibility
+        run: |
+          python -m pip install --upgrade "pyOpenSSL>=26.0.0"
+          python -c "from OpenSSL import crypto; print('OpenSSL import successful')"
+
+      # 5. PULL DATASET FROM GOOGLE DRIVE
+      - name: Pull Dataset from Google Drive
+        env:
+          GDRIVE_CREDENTIALS_DATA: ${{ secrets.GDRIVE_CREDENTIALS_DATA }}
+        run: |
+          echo "=== DVC VERSION ==="
+          dvc --version
+
+          echo "=== DVC PULL ==="
+          dvc pull -v
+
+      # 6. DEBUG AND VALIDATE RAW DATASET
+      - name: Validate Raw Dataset
+        run: |
+          echo "=== WORKING DIRECTORY ==="
+          pwd
+
+          echo "=== RAW DIRECTORY ==="
+          ls -lah data/raw/ || true
+
+          echo "=== DVC FILE ==="
+          cat data/raw/data_finish.csv.dvc
+
+          echo "=== DATASET CHECK ==="
+          if [ -f data/raw/data_finish.csv ]; then
+            echo "FILE EXISTS"
+            stat data/raw/data_finish.csv
+            wc -c data/raw/data_finish.csv
+          else
+            echo "FILE DOES NOT EXIST"
+          fi
+
+          echo "=== FINAL VALIDATION ==="
+          if [ ! -s data/raw/data_finish.csv ]; then
+            echo "::error::Raw dataset is missing or empty."
+            exit 1
+          fi
+
+          echo "Dataset successfully downloaded."
+
+      # 7. CHECK PYTHON SYNTAX
+      - name: Check Python Syntax
+        run: python -m compileall -q src tests
+
+      # 8. AUTOMATED TESTS
+      - name: Run Automated Tests
+        run: python -m pytest -v
+
+      # 9. DATA PREPROCESSING
+      - name: Run Data Preprocessing
+        run: python src/preprocess.py
+
+      # 10. VALIDATE PROCESSED DATA
+      - name: Validate Processed Dataset
+        run: |
+          echo "=== PROCESSED DIRECTORY ==="
+          ls -lah data/processed/ || true
+
+          if [ ! -s data/processed/train.csv ] || [ ! -s data/processed/test.csv ]; then
+            echo "::error::Processed datasets are missing or empty."
+            exit 1
+          fi
+
+          echo "Preprocessing completed successfully."
+
+      # 11. BASELINE MODEL TRAINING
+      - name: Train Baseline Models
+        id: train
+        run: python src/train.py
+
+      # 12. VALIDATE TRAINING OUTPUTS
+      - name: Validate Training Outputs
+        run: |
+          if [ ! -s training_results.json ] || [ ! -s models/best_flood_model.joblib ]; then
+            echo "::error::Training outputs are incomplete."
+            exit 1
+          fi
+
+          echo "Baseline training outputs found."
+
+      # 13. BASELINE QUALITY GATE
+      - name: Baseline Model Quality Gate
+        id: quality_gate
+        env:
+          F1_THRESHOLD: "0.30"
+          RECALL_THRESHOLD: "0.70"
+        run: python src/quality_gate.py
+
+      # 14. REGISTER APPROVED BASELINE MODEL
+      - name: Register Baseline Model
+        if: steps.quality_gate.outcome == 'success'
+        run: |
+          python src/model_registry.py \
+            --model-path models/best_flood_model.joblib \
+            --source baseline
+
+      # 15. MONITORING, DRIFT DECISION, RETRAINING AND PROMOTION
+      - name: Run MLOps Monitoring and Retraining Pipeline
+        if: steps.quality_gate.outcome == 'success'
+        run: python src/pipeline.py
+
+      # 16. EXPORT CHAMPION MODEL FOR DOCKER DEPLOYMENT
+      - name: Export Champion Model
+        if: steps.quality_gate.outcome == 'success'
+        run: |
+          python src/export_champion.py
+          test -s models/deployment/champion_model.joblib
+
+      - name: Upload Champion Model
+        if: steps.quality_gate.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: champion-model
+          path: models/deployment/champion_model.joblib
+          if-no-files-found: error
+          retention-days: 14
+
+      # 17. UPLOAD PIPELINE REPORTS AND ARTIFACTS
+      - name: Upload MLOps Pipeline Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jakarta-flood-mlops-results
+          path: |
+            training_results.json
+            models/
+            reports/
+            mlflow.db
+            mlruns/
+            data/processed/
+          if-no-files-found: warn
+          retention-days: 14
+
+  # ===========================================================
+  # CD: build + smoke test the API image on every run (including PRs),
+  # publish to GHCR only on push to main / manual runs.
+  # ===========================================================
+  build-and-publish:
+    name: Build, Smoke Test and Publish Docker Image
+    needs: ml-pipeline
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Download Champion Model
+        uses: actions/download-artifact@v4
+        with:
+          name: champion-model
+          path: models/deployment
+
+      - name: Set Image Name
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
+      - name: Build Docker Image
+        run: docker build -t "$IMAGE:${GITHUB_SHA}" -t "$IMAGE:latest" .
+
+      - name: Smoke Test Container
+        run: |
+          docker run -d --name flood-api -p 8000:8000 "$IMAGE:latest"
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8000/health; then
+              echo
+              echo "API is healthy."
+              break
+            fi
+            if [ "$i" -eq 30 ]; then
+              echo "::error::API did not become healthy."
+              docker logs flood-api
+              exit 1
+            fi
+            sleep 2
+          done
+
+          curl -fsS -X POST http://localhost:8000/predict \
+            -H "Content-Type: application/json" \
+            -d '{"date":"2024-01-15","station_name":"Stasiun Meteorologi Kemayoran","RR":40,"RH_avg":85}'
+          echo
+
+      - name: Stop Container
+        if: always()
+        run: docker rm -f flood-api || true
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push Docker Image
+        if: github.event_name != 'pull_request'
+        run: |
+          docker push "$IMAGE:${GITHUB_SHA}"
+          docker push "$IMAGE:latest"
+
+  # ===========================================================
+  # Deploy: optional. Skipped (with a notice) until the secret
+  # DEPLOY_HOOK_URL is configured. Works with any platform that
+  # redeploys from a webhook (Render, Railway, Coolify, Portainer...)
+  # and pulls ghcr.io/<owner>/<repo>:latest.
+  # ===========================================================
+  deploy:
+    name: Deploy and Verify
+    needs: build-and-publish
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DEPLOY_HOOK_URL: ${{ secrets.DEPLOY_HOOK_URL }}
+      DEPLOY_HEALTH_URL: ${{ vars.DEPLOY_HEALTH_URL }}
+
+    steps:
+      - name: Check Deployment Configuration
+        if: env.DEPLOY_HOOK_URL == ''
+        run: echo "::notice::DEPLOY_HOOK_URL secret not set. Deployment skipped; image is published to GHCR."
+
+      - name: Trigger Deployment
+        if: env.DEPLOY_HOOK_URL != ''
+        run: curl -fsS -X POST "$DEPLOY_HOOK_URL"
+
+      - name: Post-Deployment Health Check
+        if: env.DEPLOY_HOOK_URL != '' && env.DEPLOY_HEALTH_URL != ''
+        run: |
+          # Give the platform time to pull and restart, then poll /health.
+          for i in $(seq 1 30); do
+            body=$(curl -fsS --max-time 10 "$DEPLOY_HEALTH_URL/health" || true)
+            if echo "$body" | grep -q '"model_loaded":true'; then
+              echo "Deployment healthy: $body"
+              exit 0
+            fi
+            echo "Attempt $i/30: not ready yet."
+            sleep 10
+          done
+          echo "::error::Deployed API did not become healthy at $DEPLOY_HEALTH_URL/health"
+          exit 1
+
+      - name: Health Check Not Configured
+        if: env.DEPLOY_HOOK_URL != '' && env.DEPLOY_HEALTH_URL == ''
+        run: echo "::warning::Repository variable DEPLOY_HEALTH_URL not set. Post-deployment health check skipped."
