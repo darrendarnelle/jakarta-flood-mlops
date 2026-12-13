@@ -56,7 +56,13 @@ def sha256_file(path: Path) -> str:
 
 
 def evaluate_retraining_quality(results: dict) -> dict:
-    candidate = results["models"]["random_forest"]
+   models = results.get("models", {})
+best_model = results.get("best_model")
+
+if not models or not best_model or best_model not in models:
+    raise ValueError("Retraining results missing valid model metrics")
+
+candidate = models[best_model]
     champion = results["champion_metrics"]
 
     candidate_f1 = float(candidate["f1_score"])
