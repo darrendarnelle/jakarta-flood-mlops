@@ -10,4 +10,5 @@ scipy
 dvc[gdrive]==3.67.1
 fastapi
 uvicorn[standard]
-httpx
+
+requests>=2.31,<3
