@@ -376,7 +376,7 @@ def run_retraining(root: Path):
         )
 
         mlflow.log_artifact(str(results_path))
-        mlflow.log_artifact(str(test_path))
+        mlflow.log_artifact(str(data_dir / "test.csv"))
 
     print("\nCANDIDATE METRICS")
     print(json.dumps(candidate_metrics, indent=2))
