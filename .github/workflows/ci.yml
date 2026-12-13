@@ -140,6 +140,10 @@ jobs:
             --model-path models/best_flood_model.joblib \
             --source baseline
 
+      - name: Generate Simulated Monitoring Data
+        if: steps.quality_gate.outcome == 'success'
+        run: python src/simulate_drift.py
+
       # 15. MONITORING, DRIFT DECISION, RETRAINING AND PROMOTION
       - name: Run MLOps Monitoring and Retraining Pipeline
         if: steps.quality_gate.outcome == 'success'
@@ -278,7 +282,7 @@ jobs:
           # Give the platform time to pull and restart, then poll /health.
           for i in $(seq 1 30); do
             body=$(curl -fsS --max-time 10 "$DEPLOY_HEALTH_URL/health" || true)
-            if echo "$body" | grep -q '"model_loaded":true'; then
+            if echo "$body" | grep -Eq '"model_loaded"[[:space:]]*:[[:space:]]*true'; then
               echo "Deployment healthy: $body"
               exit 0
             fi
