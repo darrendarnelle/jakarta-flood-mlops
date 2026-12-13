@@ -39,16 +39,45 @@ def test_date_features_created_and_raw_date_removed():
     assert (out["year"] == 2024).all()
 
 
-def test_missing_value_sentinels_replaced_by_median():
+def test_missing_value_sentinels_replaced_by_nan():
     out = preprocess_dataframe(make_df())
-    # 8888 / 9999 and NaN must not survive
-    assert not out[["Tn", "Tx", "Tavg"]].isin([8888, 9999]).any().any()
-    assert out[["Tn", "Tx", "Tavg"]].notna().all().all()
 
+    
+    assert out[["Tn", "Tx", "Tavg"]].isna().any().any()
 
-def test_numeric_columns_have_no_nans():
+    assert not out[
+        ["Tn", "Tx", "Tavg"]
+    ].isin([8888, 9999]).any().any()
+
+def test_numeric_columns_allow_nan_for_pipeline_imputation():
     out = preprocess_dataframe(make_df())
-    assert not out.isna().any().any()
+
+    numeric_columns = [
+        "Tn",
+        "Tx",
+        "Tavg",
+        "RH_avg",
+        "RR",
+        "ss",
+        "ff_x",
+        "ddd_x",
+        "ff_avg",
+    ]
+
+    existing_columns = [
+        col for col in numeric_columns
+        if col in out.columns
+    ]
+
+    # All existing numeric columns must have numeric dtypes.
+    assert all(
+        pd.api.types.is_numeric_dtype(out[col])
+        for col in existing_columns
+    )
+
+    # Missing values are allowed because SimpleImputer
+    # handles them inside the training pipeline.
+    assert out[existing_columns].isna().any().any()
 
 
 def test_categoricals_are_one_hot_encoded_with_unknown_and_stripped():
