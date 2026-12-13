@@ -25,7 +25,7 @@ def fake_pipeline(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(
         pipeline,
-        "QUALITY_GATE_REPORT",
+        "QUALITY_REPORT",
         tmp_path / "reports" / "retraining" / "quality_gate_report.json",
     )
     monkeypatch.setattr(
