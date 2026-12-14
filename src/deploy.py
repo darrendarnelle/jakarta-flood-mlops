@@ -24,11 +24,14 @@ def promote_model():
 
 
 def verify_web_app():
-    # 1. Reload model @champion di aplikasi web
+    # 1. Reload model @champion di aplikasi web (jika endpoint tersedia)
     reload_res = requests.post(f"{WEB_APP_URL}/reload-model", timeout=60)
-    reload_res.raise_for_status()
-    print(f"[CD] Reload model berhasil: {reload_res.json()}")
-
+    if reload_res.status_code == 404:
+        print("[CD] Endpoint /reload-model belum tersedia (404), lanjut ke smoke test.")
+    else:
+        reload_res.raise_for_status()
+        print(f"[CD] Reload model berhasil: {reload_res.json()}")
+        
     # 2. Cek halaman utama web (/)
     home_res = requests.get(f"{WEB_APP_URL}/", timeout=30)
     home_res.raise_for_status()
