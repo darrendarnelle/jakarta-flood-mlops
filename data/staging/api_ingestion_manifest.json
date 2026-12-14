@@ -1,0 +1,44 @@
+{
+  "last_run_utc": "2026-12-14T16:56:26.305251+00:00",
+  "requested_start_date": "2026-11-26",
+  "requested_end_date": "2026-12-09",
+  "weather_source": "Open-Meteo Historical Weather API (ERA5 reanalysis)",
+  "flood_source": "PetaBencana Jakarta floods/timeseries API",
+  "weather_rows_fetched_this_run": 52,
+  "weather_rows_total": 52,
+  "flood_hourly_rows_fetched_this_run": 0,
+  "flood_hourly_rows_total": 0,
+  "flood_daily_rows_total": 0,
+  "training_dataset_updated": false,
+  "training_dataset_note": "Not updated: PetaBencana timeseries is city-wide, while the model's flood target is station-level. City-wide observations are kept in separate staging files and must not be copied to each station row.",
+  "station_mapping": [
+    {
+      "station_id": 96745,
+      "station_name": "Stasiun Meteorologi Kemayoran",
+      "region_name": "Jakarta Pusat",
+      "latitude": -6.15559,
+      "longitude": 106.84
+    },
+    {
+      "station_id": 96741,
+      "station_name": "Stasiun Meteorologi Maritim Tanjung Priok",
+      "region_name": "Jakarta Utara",
+      "latitude": -6.10781,
+      "longitude": 106.88053
+    },
+    {
+      "station_id": 96733,
+      "station_name": "Stasiun Klimatologi Banten",
+      "region_name": "Jakarta Selatan",
+      "latitude": -6.26151,
+      "longitude": 106.75084
+    },
+    {
+      "station_id": 96747,
+      "station_name": "Halim Perdana Kusuma Jakarta",
+      "region_name": "Jakarta Timur",
+      "latitude": -6.25,
+      "longitude": 106.9
+    }
+  ]
+}
