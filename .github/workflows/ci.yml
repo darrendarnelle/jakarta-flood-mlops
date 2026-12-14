@@ -30,11 +30,11 @@ jobs:
     steps:
       # 1. CHECKOUT REPOSITORY
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       # 2. SETUP PYTHON
       - name: Set Up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -140,7 +140,7 @@ jobs:
       # 17. UPLOAD ARTIFACTS
       - name: Upload MLOps Pipeline Artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: jakarta-flood-mlops-results
           path: |
