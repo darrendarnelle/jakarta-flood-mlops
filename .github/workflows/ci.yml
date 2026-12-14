@@ -1,4 +1,3 @@
-
 name: Jakarta Flood MLOps CI-CD
 
 on:
@@ -6,8 +5,10 @@ on:
     branches: [main]
     paths-ignore:
       - "data/staging/**"
+
   pull_request:
     branches: [main]
+
   workflow_dispatch:
 
 permissions:
@@ -67,15 +68,6 @@ jobs:
       # 6. VALIDATE RAW DATASET
       - name: Validate Raw Dataset
         run: |
-          echo "=== WORKING DIRECTORY ==="
-          pwd
-
-          echo "=== RAW DIRECTORY ==="
-          ls -lah data/raw/ || true
-
-          echo "=== DVC FILE ==="
-          cat data/raw/data_finish.csv.dvc
-
           if [ ! -s data/raw/data_finish.csv ]; then
             echo "::error::Raw dataset is missing or empty."
             exit 1
@@ -135,12 +127,17 @@ jobs:
             --model-path models/best_flood_model.joblib \
             --source baseline
 
-      # 15. MONITORING AND RETRAINING PIPELINE
+      # 15. GENERATE SIMULATED MONITORING DATA
+      - name: Generate Simulated Monitoring Data
+        if: steps.quality_gate.outcome == 'success'
+        run: python src/simulate_drift.py
+
+      # 16. RUN MONITORING AND RETRAINING PIPELINE
       - name: Run MLOps Monitoring and Retraining Pipeline
         if: steps.quality_gate.outcome == 'success'
         run: python src/pipeline.py
 
-      # 16. UPLOAD ARTIFACTS
+      # 17. UPLOAD ARTIFACTS
       - name: Upload MLOps Pipeline Artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -153,5 +150,6 @@ jobs:
             mlflow.db
             mlruns/
             data/processed/
+            data/monitoring/
           if-no-files-found: warn
           retention-days: 14
