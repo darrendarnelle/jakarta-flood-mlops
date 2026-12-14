@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Prediksi Banjir Jakarta</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 540px; margin: 40px auto; padding: 0 16px; }
+    .card { border: 1px solid #ddd; border-radius: 8px; padding: 20px; }
+    label { display: block; margin-top: 12px; font-weight: bold; }
+    input { width: 100%; padding: 8px; margin-top: 4px; box-sizing: border-box; }
+    button { margin-top: 16px; padding: 10px 16px; cursor: pointer; }
+    .result { margin-top: 20px; padding: 12px; background: #eef6ff; border-radius: 6px; font-weight: bold; }
+    .meta { margin-top: 16px; font-size: 12px; color: #666; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>Prediksi Banjir Jakarta</h2>
+    <form method="post" action="/">
+      <label for="rainfall">Rainfall</label>
+      <input id="rainfall" name="rainfall" type="number" step="any" value="{{ form_data.rainfall }}" required />
+
+      <label for="water_level">Water Level</label>
+      <input id="water_level" name="water_level" type="number" step="any" value="{{ form_data.water_level }}" required />
+
+      <label for="humidity">Humidity</label>
+      <input id="humidity" name="humidity" type="number" step="any" value="{{ form_data.humidity }}" required />
+
+      <label for="temperature">Temperature</label>
+      <input id="temperature" name="temperature" type="number" step="any" value="{{ form_data.temperature }}" required />
+
+      <button type="submit">Prediksi</button>
+    </form>
+
+    {% if prediction %}
+      <div class="result">Hasil: {{ prediction }}</div>
+    {% endif %}
+
+    <div class="meta">Model: {{ model_uri }}</div>
+  </div>
+</body>
+</html>
