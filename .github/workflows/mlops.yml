@@ -194,15 +194,14 @@ jobs:
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-
-          run: |
-            if [ -z "$DOCKERHUB_USERNAME" ] || [ -z "$DOCKERHUB_TOKEN" ]; then
-              echo "DockerHub secrets not set, skipping build and push."
-              exit 0
-            fi
-            echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
-            docker build -t "$DOCKERHUB_USERNAME/jakarta-flood-web:latest" .
-            docker push "$DOCKERHUB_USERNAME/jakarta-flood-web:latest"
+        run: |
+          if [ -z "$DOCKERHUB_USERNAME" ] || [ -z "$DOCKERHUB_TOKEN" ]; then
+            echo "DockerHub secrets not set, skipping build and push."
+            exit 0
+          fi
+          echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
+          docker build -t "$DOCKERHUB_USERNAME/jakarta-flood-web:latest" .
+          docker push "$DOCKERHUB_USERNAME/jakarta-flood-web:latest"
            
            
 
