@@ -1,0 +1,132 @@
+
+name: Jakarta Flood MLOps Monitoring and Retraining
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Every Monday 02:00 UTC (09:00 WIB)
+    - cron: "0 2 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  monitoring-retraining:
+    name: Monitor, Retrain and Validate Model
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+      MLFLOW_TRACKING_URI: databricks
+      MLFLOW_REGISTRY_URI: databricks-uc
+      MLFLOW_MODEL_NAME: workspace.default.JakartaFloodModel
+
+    steps:
+      # 1. CHECKOUT REPOSITORY
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      # 2. SETUP PYTHON
+      - name: Set Up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      # 3. INSTALL DEPENDENCIES
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install --force-reinstall "pyOpenSSL==24.2.1" "cryptography<44"
+
+      # 4. VERIFY OPENSSL COMPATIBILITY
+      - name: Verify OpenSSL Compatibility
+        run: |
+          python -c "import OpenSSL; print('pyOpenSSL:', OpenSSL.__version__)"
+          python -c "import cryptography; print('cryptography:', cryptography.__version__)"
+          python -c "from OpenSSL import crypto; assert hasattr(crypto, 'sign'), 'OpenSSL.crypto.sign is missing'; print('OpenSSL crypto.sign: OK')"
+
+      # 5. PULL DATASET FROM GOOGLE DRIVE
+      - name: Pull Dataset from Google Drive
+        env:
+          GDRIVE_CREDENTIALS_DATA: ${{ secrets.GDRIVE_CREDENTIALS_DATA }}
+        run: |
+          echo "=== DVC VERSION ==="
+          dvc --version
+
+          echo "=== DVC PULL ==="
+          dvc pull -v
+
+      # 6. VALIDATE RAW DATASET
+      - name: Validate Original Dataset
+        run: |
+          if [ ! -s data/raw/data_finish.csv ]; then
+            echo "::error::Original dataset is missing or empty after dvc pull."
+            exit 1
+          fi
+
+          echo "Original dataset found."
+
+      # 7. INITIALISE BASELINE CHAMPION
+      - name: Initialise Baseline Champion in MLflow
+        env:
+          F1_THRESHOLD: "0.30"
+          RECALL_THRESHOLD: "0.70"
+        run: |
+          python src/preprocess.py
+          python src/train.py
+          python src/quality_gate.py
+          python src/model_registry.py \
+            --model-path models/best_flood_model.joblib \
+            --source baseline
+
+      # 8. GENERATE SIMULATED MONITORING DATA
+      - name: Generate Simulated Monitoring Data
+        run: python src/simulate_drift.py
+
+      # 9. VALIDATE MONITORING DATASETS
+      - name: Validate Monitoring Datasets
+        run: |
+          if [ ! -s data/monitoring/reference.csv ]; then
+            echo "::error::Reference dataset missing."
+            exit 1
+          fi
+
+          if [ ! -s data/monitoring/current_simulated.csv ]; then
+            echo "::error::Simulated current dataset missing."
+            exit 1
+          fi
+
+          echo "Monitoring datasets generated successfully."
+
+      # 10. RUN COMPLETE MLOPS PIPELINE
+      - name: Run Complete MLOps Pipeline
+        run: python src/pipeline.py
+
+      # 11. DISPLAY PIPELINE RESULT
+      - name: Display Pipeline Result
+        if: always()
+        run: |
+          if [ -f reports/pipeline/pipeline_report.json ]; then
+            cat reports/pipeline/pipeline_report.json
+          else
+            echo "Pipeline report was not generated."
+          fi
+
+      # 12. UPLOAD ARTIFACTS
+      - name: Upload Monitoring and Retraining Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jakarta-flood-monitoring-retraining-results
+          path: |
+            reports/
+            models/retraining/
+            mlruns/
+            mlflow.db
+          if-no-files-found: warn
+          retention-days: 14
