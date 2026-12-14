@@ -145,7 +145,7 @@ def test_drift_and_approved_gate_promotes_model(fake_pipeline):
     assert report["model_promotion_allowed"] is True
 
     assert report["model_registry_status"] == "PROMOTED"
-    assert report["registered_model"] == "JakartaFloodModel"
+    assert report["registered_model"] == "workspace.default.JakartaFloodModel"
     assert report["previous_champion_version"] == "7"
     assert report["registered_model_version"] == "8"
     assert report["active_model_alias"] == "champion"
