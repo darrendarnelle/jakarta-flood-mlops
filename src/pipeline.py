@@ -1,8 +1,10 @@
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
+import mlflow
 from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
@@ -17,20 +19,95 @@ RETRAINING_SCRIPT = ROOT_DIR / "src" / "train2.py"
 QUALITY_GATE_SCRIPT = ROOT_DIR / "src" / "retraining_quality_gate.py"
 REGISTRY_SCRIPT = ROOT_DIR / "src" / "model_registry.py"
 
-MONITORING_REPORT = ROOT_DIR / "reports" / "monitoring" / "drift_report.json"
-QUALITY_REPORT = ROOT_DIR / "reports" / "retraining" / "quality_gate_report.json"
-RETRAINED_MODEL = ROOT_DIR / "models" / "retraining" / "best_flood_model_retrained.joblib"
-PIPELINE_REPORT = ROOT_DIR / "reports" / "pipeline" / "pipeline_report.json"
+MONITORING_REPORT = (
+    ROOT_DIR / "reports" / "monitoring" / "drift_report.json"
+)
+QUALITY_REPORT = (
+    ROOT_DIR / "reports" / "retraining" / "quality_gate_report.json"
+)
+RETRAINED_MODEL = (
+    ROOT_DIR / "models" / "retraining" /
+    "best_flood_model_retrained.joblib"
+)
+PIPELINE_REPORT = (
+    ROOT_DIR / "reports" / "pipeline" / "pipeline_report.json"
+)
 
-MODEL_NAME = "JakartaFloodModel"
+LOCAL_MODEL_NAME = "JakartaFloodModel"
+UC_MODEL_NAME = "workspace.default.JakartaFloodModel"
 CHAMPION_ALIAS = "champion"
+
+
+def get_model_name():
+    registry_uri = mlflow.get_registry_uri()
+
+    if registry_uri.startswith("databricks-uc"):
+        return os.getenv(
+            "MLFLOW_MODEL_NAME",
+            UC_MODEL_NAME,
+        )
+
+    return os.getenv(
+        "MLFLOW_MODEL_NAME",
+        LOCAL_MODEL_NAME,
+    )
+
+
+def get_mlflow_client():
+    tracking_uri = configure_mlflow(ROOT_DIR)
+    registry_uri = mlflow.get_registry_uri()
+
+    client = MlflowClient(
+        tracking_uri=tracking_uri,
+        registry_uri=registry_uri,
+    )
+
+    model_name = get_model_name()
+
+    print("MLflow Tracking URI:", tracking_uri)
+    print("MLflow Registry URI:", registry_uri)
+    print("MLflow Model Name:", model_name)
+
+    return client, model_name
+
+
+def get_champion_version():
+    client, model_name = get_mlflow_client()
+
+    try:
+        champion = client.get_model_version_by_alias(
+            model_name,
+            CHAMPION_ALIAS,
+        )
+
+        return str(champion.version)
+
+    except MlflowException as error:
+        message = str(error).lower()
+        error_code = str(
+            getattr(error, "error_code", "")
+        )
+
+        if (
+            "RESOURCE_DOES_NOT_EXIST" in error_code
+            or "not found" in message
+            or "does not exist" in message
+        ):
+            return None
+
+        raise
 
 
 def run_script(script_path: Path, args=None):
     if not script_path.exists():
-        raise FileNotFoundError(f"Script not found: {script_path}")
+        raise FileNotFoundError(
+            f"Script not found: {script_path}"
+        )
 
-    command = [PYTHON, str(script_path)]
+    command = [
+        PYTHON,
+        str(script_path),
+    ]
 
     if args:
         command.extend(args)
@@ -46,40 +123,15 @@ def run_script(script_path: Path, args=None):
 
 def read_json(path: Path):
     if not path.exists():
-        raise FileNotFoundError(f"Report not found: {path}")
-
-    with path.open("r", encoding="utf-8") as file:
-        return json.load(file)
-
-
-def get_champion_version():
-    db_uri = configure_mlflow(ROOT_DIR)
-
-    client = MlflowClient(
-        tracking_uri=db_uri,
-        registry_uri=db_uri,
-    )
-
-    try:
-        champion = client.get_model_version_by_alias(
-            MODEL_NAME,
-            CHAMPION_ALIAS,
+        raise FileNotFoundError(
+            f"Report not found: {path}"
         )
 
-        return str(champion.version)
-
-    except MlflowException as error:
-        message = str(error).lower()
-        error_code = getattr(error, "error_code", None)
-
-        if (
-            error_code == "RESOURCE_DOES_NOT_EXIST"
-            or "not found" in message
-            or "does not exist" in message
-        ):
-            return None
-
-        raise
+    with path.open(
+        "r",
+        encoding="utf-8",
+    ) as file:
+        return json.load(file)
 
 
 def main():
@@ -105,27 +157,32 @@ def main():
         # STEP 1: DATA DRIFT MONITORING
         print("\n[STEP 1] DATA DRIFT MONITORING")
 
-        # Prevent using an old monitoring report.
         if MONITORING_REPORT.exists():
             MONITORING_REPORT.unlink()
 
         run_script(MONITORING_SCRIPT)
 
-        monitoring_result = read_json(MONITORING_REPORT)
+        monitoring_result = read_json(
+            MONITORING_REPORT
+        )
 
         if "retraining_required" not in monitoring_result:
             raise ValueError(
                 "Monitoring report does not contain retraining_required."
             )
 
-        drift_detected = monitoring_result["retraining_required"]
+        drift_detected = monitoring_result[
+            "retraining_required"
+        ]
 
         if not isinstance(drift_detected, bool):
             raise ValueError(
                 "retraining_required must be a boolean value."
             )
 
-        report["monitoring_status"] = monitoring_result.get("status")
+        report["monitoring_status"] = (
+            monitoring_result.get("status")
+        )
 
         # STEP 2: DRIFT DECISION
         print("\n[STEP 2] DRIFT DECISION")
@@ -138,10 +195,12 @@ def main():
 
             report["pipeline_status"] = "COMPLETED"
             report["model_registry_status"] = "UNCHANGED"
-            report["registered_model"] = MODEL_NAME
+            report["registered_model"] = get_model_name()
             report["registered_model_version"] = champion_version
             report["active_model_alias"] = (
-                CHAMPION_ALIAS if champion_version is not None else None
+                CHAMPION_ALIAS
+                if champion_version is not None
+                else None
             )
             report["action"] = "KEEP_CURRENT_MODEL"
 
@@ -153,7 +212,10 @@ def main():
 
             run_script(
                 RETRAINING_SCRIPT,
-                ["--mode", "retraining"],
+                [
+                    "--mode",
+                    "retraining",
+                ],
             )
 
             report["retraining_executed"] = True
@@ -161,7 +223,6 @@ def main():
             # STEP 4: RETRAINING QUALITY GATE
             print("\n[STEP 4] RETRAINING QUALITY GATE")
 
-            # Prevent using an old quality gate report.
             if QUALITY_REPORT.exists():
                 QUALITY_REPORT.unlink()
 
@@ -174,16 +235,27 @@ def main():
                     error.returncode,
                 )
 
-            quality_result = read_json(QUALITY_REPORT)
-            quality_status = quality_result.get("status")
+            quality_result = read_json(
+                QUALITY_REPORT
+            )
+
+            quality_status = quality_result.get(
+                "status"
+            )
 
             if quality_status == "ERROR":
                 raise RuntimeError(
                     "Retraining Quality Gate failed: "
-                    + quality_result.get("error", "Unknown error")
+                    + quality_result.get(
+                        "error",
+                        "Unknown error",
+                    )
                 )
 
-            if quality_status not in ("APPROVED", "REJECTED"):
+            if quality_status not in (
+                "APPROVED",
+                "REJECTED",
+            ):
                 raise ValueError(
                     f"Invalid Quality Gate status: {quality_status}"
                 )
@@ -192,7 +264,9 @@ def main():
 
             report["model_promotion_allowed"] = (
                 quality_status == "APPROVED"
-                and quality_result.get("promotion_allowed") is True
+                and quality_result.get(
+                    "promotion_allowed"
+                ) is True
             )
 
             # STEP 5: MODEL REGISTRY
@@ -204,8 +278,9 @@ def main():
                         "Approved retrained model artifact is missing."
                     )
 
-                # Remember the current champion before promotion.
-                previous_champion_version = get_champion_version()
+                previous_champion_version = (
+                    get_champion_version()
+                )
 
                 report["previous_champion_version"] = (
                     previous_champion_version
@@ -215,29 +290,35 @@ def main():
                     REGISTRY_SCRIPT,
                     [
                         "--model-path",
-                        str(RETRAINED_MODEL.relative_to(ROOT_DIR)),
+                        str(
+                            RETRAINED_MODEL.relative_to(
+                                ROOT_DIR
+                            )
+                        ),
                         "--source",
                         "retraining",
                     ],
                 )
 
-                # Verify the champion alias after promotion.
                 champion_version = get_champion_version()
 
                 if champion_version is None:
                     raise RuntimeError(
-                        "Champion alias could not be verified after promotion."
+                        "Champion alias could not be verified "
+                        "after promotion."
                     )
 
                 if champion_version == previous_champion_version:
                     raise RuntimeError(
-                        "Champion alias still points to the previous version. "
-                        "Model promotion was not verified."
+                        "Champion alias still points to the "
+                        "previous version. Promotion was not verified."
                     )
 
                 report["model_registry_status"] = "PROMOTED"
-                report["registered_model"] = MODEL_NAME
-                report["registered_model_version"] = champion_version
+                report["registered_model"] = get_model_name()
+                report["registered_model_version"] = (
+                    champion_version
+                )
                 report["active_model_alias"] = CHAMPION_ALIAS
                 report["action"] = "PROMOTE_RETRAINED_MODEL"
 
@@ -257,10 +338,14 @@ def main():
                 champion_version = get_champion_version()
 
                 report["model_registry_status"] = "UNCHANGED"
-                report["registered_model"] = MODEL_NAME
-                report["registered_model_version"] = champion_version
+                report["registered_model"] = get_model_name()
+                report["registered_model_version"] = (
+                    champion_version
+                )
                 report["active_model_alias"] = (
-                    CHAMPION_ALIAS if champion_version is not None else None
+                    CHAMPION_ALIAS
+                    if champion_version is not None
+                    else None
                 )
                 report["action"] = "KEEP_BASELINE_MODEL"
 
@@ -279,14 +364,22 @@ def main():
         )
 
         PIPELINE_REPORT.write_text(
-            json.dumps(report, indent=2),
+            json.dumps(
+                report,
+                indent=2,
+            ),
             encoding="utf-8",
         )
 
         print("\n" + "=" * 55)
         print("PIPELINE FINAL RESULT")
         print("=" * 55)
-        print(json.dumps(report, indent=2))
+        print(
+            json.dumps(
+                report,
+                indent=2,
+            )
+        )
 
         print("\nPipeline report saved:")
         print(PIPELINE_REPORT)
