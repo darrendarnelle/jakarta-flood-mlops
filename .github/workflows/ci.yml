@@ -1,3 +1,4 @@
+
 name: Jakarta Flood MLOps CI-CD
 
 on:
@@ -17,6 +18,13 @@ jobs:
     name: Jakarta Flood MLOps Pipeline
     runs-on: ubuntu-latest
     timeout-minutes: 30
+
+    env:
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+      MLFLOW_TRACKING_URI: databricks
+      MLFLOW_REGISTRY_URI: databricks-uc
+      MLFLOW_MODEL_NAME: workspace.default.JakartaFloodModel
 
     steps:
       # 1. CHECKOUT REPOSITORY
@@ -68,7 +76,6 @@ jobs:
           echo "=== DVC FILE ==="
           cat data/raw/data_finish.csv.dvc
 
-          echo "=== DATASET CHECK ==="
           if [ ! -s data/raw/data_finish.csv ]; then
             echo "::error::Raw dataset is missing or empty."
             exit 1
@@ -91,9 +98,6 @@ jobs:
       # 10. VALIDATE PROCESSED DATA
       - name: Validate Processed Dataset
         run: |
-          echo "=== PROCESSED DIRECTORY ==="
-          ls -lah data/processed/ || true
-
           if [ ! -s data/processed/train.csv ] || [ ! -s data/processed/test.csv ]; then
             echo "::error::Processed datasets are missing or empty."
             exit 1
