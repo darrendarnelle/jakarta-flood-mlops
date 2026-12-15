@@ -1,4 +1,3 @@
-
 import os
 from datetime import date
 from pathlib import Path
@@ -8,11 +7,13 @@ import joblib
 import numpy as np
 import pandas as pd
 
-from fastapi import FastAPI, HTTPException
+from fastapi import BackgroundTasks, FastAPI, HTTPException
 from pydantic import BaseModel
 
-from src.inference_store import log_inference
-
+from src.inference_store import (
+    log_inference,
+    get_unprocessed_count,
+)
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 
@@ -23,6 +24,7 @@ MODEL_PATH = Path(
     )
 )
 
+MINIMUM_CURRENT_ROWS = 100
 
 STATIONS = {
     "Stasiun Klimatologi Banten": {
@@ -43,7 +45,6 @@ STATIONS = {
     },
 }
 
-
 NUMERIC_MEDIANS = {
     "Tn": 25.0,
     "Tx": 32.6,
@@ -55,7 +56,6 @@ NUMERIC_MEDIANS = {
     "ddd_x": 230.0,
     "ff_avg": 2.0,
 }
-
 
 WIND_DIRECTIONS = {
     "C", "E", "N", "NE", "NW",
@@ -87,19 +87,40 @@ app = FastAPI(
 )
 
 
-if not MODEL_PATH.exists():
-    raise FileNotFoundError(
-        f"Champion model not found: {MODEL_PATH}. "
-        "Run src/export_champion.py first."
+def load_model():
+    if not MODEL_PATH.exists():
+        raise FileNotFoundError(
+            f"Champion model not found: {MODEL_PATH}. "
+            "Run src/export_champion.py first."
+        )
+
+    loaded_model = joblib.load(MODEL_PATH)
+
+    feature_columns = list(
+        loaded_model.feature_names_in_
     )
 
-model = joblib.load(MODEL_PATH)
+    return loaded_model, feature_columns
 
-FEATURE_COLUMNS = list(model.feature_names_in_)
+
+model, FEATURE_COLUMNS = load_model()
+
+
+def reload_model():
+    global model, FEATURE_COLUMNS
+
+    new_model, new_features = load_model()
+
+    model = new_model
+    FEATURE_COLUMNS = new_features
+
+    print(
+        "[API] Champion model reloaded. Features:",
+        len(FEATURE_COLUMNS),
+    )
 
 
 def preprocess_input(data: WeatherInput) -> pd.DataFrame:
-
     if data.station_name not in STATIONS:
         raise ValueError(
             f"Unknown station_name: {data.station_name}. "
@@ -188,48 +209,69 @@ def root():
 
 @app.get("/health")
 def health():
+    try:
+        pending_count = get_unprocessed_count()
+    except Exception:
+        pending_count = None
+
     return {
         "status": "healthy",
         "model_loaded": True,
         "model_name": "JakartaFloodModel",
         "model_alias": "champion",
         "feature_count": len(FEATURE_COLUMNS),
+        "pending_monitoring_inputs": pending_count,
+        "monitoring_trigger_threshold": MINIMUM_CURRENT_ROWS,
     }
 
 
 @app.post("/predict")
-def predict(data: WeatherInput):
-
+def predict(
+    data: WeatherInput,
+    background_tasks: BackgroundTasks,
+):
     try:
         input_df = preprocess_input(data)
 
-        prediction = int(model.predict(input_df)[0])
+        prediction = int(
+            model.predict(input_df)[0]
+        )
 
         probability = None
 
         if hasattr(model, "predict_proba"):
-            probabilities = model.predict_proba(input_df)[0]
+            probabilities = model.predict_proba(
+                input_df
+            )[0]
 
-            positive_class_index = list(model.classes_).index(1)
+            positive_class_index = list(
+                model.classes_
+            ).index(1)
 
             probability = float(
                 probabilities[positive_class_index]
             )
 
-        # Save the actual API input for future drift monitoring.
-        # A logging failure must not stop a valid prediction.
-        try:
-            log_inference(
-                request_date=data.date.isoformat(),
-                station_name=data.station_name,
-                prediction=prediction,
-                probability=probability,
-                features=input_df.iloc[0].to_dict(),
+        # Save the input for monitoring.
+        # Prediction is never treated as a verified flood label.
+        log_inference(
+            request_date=data.date.isoformat(),
+            station_name=data.station_name,
+            prediction=prediction,
+            probability=probability,
+            features=input_df.iloc[0].to_dict(),
+        )
+
+        pending_count = get_unprocessed_count()
+
+        # Start background monitoring only after 100 inputs.
+        if pending_count >= MINIMUM_CURRENT_ROWS:
+            from src.auto_monitor import (
+                run_monitoring_pipeline,
             )
-        except Exception as logging_error:
-            print(
-                "WARNING: Failed to save inference log:",
-                str(logging_error),
+
+            background_tasks.add_task(
+                run_monitoring_pipeline
             )
 
         return {
@@ -249,4 +291,12 @@ def predict(data: WeatherInput):
         raise HTTPException(
             status_code=422,
             detail=str(error),
+        )
+
+    except Exception as error:
+        print("[API] Prediction error:", str(error))
+
+        raise HTTPException(
+            status_code=500,
+            detail="Prediction or inference logging failed.",
         )
