@@ -1,4 +1,3 @@
-
 import json
 import subprocess
 
@@ -66,6 +65,7 @@ def fake_pipeline(tmp_path, monkeypatch):
                     ),
                     "retraining_required": ctrl["drift"],
                     "drift_detected": ctrl["drift"],
+                    "processed_inference_ids": [1, 2, 3],
                 }),
                 encoding="utf-8",
             )
@@ -127,6 +127,9 @@ def test_no_drift_keeps_current_model(fake_pipeline):
     assert report["registered_model_version"] == "7"
     assert report["active_model_alias"] == "champion"
 
+    assert report["processed_inference_ids"] == [1, 2, 3]
+    assert report["processed_input_count"] == 3
+
     assert "monitoring.py" in fake_pipeline["calls"]
     assert "train2.py" not in fake_pipeline["calls"]
     assert "retraining_quality_gate.py" not in fake_pipeline["calls"]
@@ -151,6 +154,9 @@ def test_drift_and_approved_gate_promotes_model(fake_pipeline):
     assert report["active_model_alias"] == "champion"
     assert report["action"] == "PROMOTE_RETRAINED_MODEL"
 
+    assert report["processed_inference_ids"] == [1, 2, 3]
+    assert report["processed_input_count"] == 3
+
     assert "monitoring.py" in fake_pipeline["calls"]
     assert "train2.py" in fake_pipeline["calls"]
     assert "retraining_quality_gate.py" in fake_pipeline["calls"]
@@ -172,6 +178,9 @@ def test_drift_but_rejected_gate_does_not_promote(fake_pipeline):
     assert report["registered_model_version"] == "7"
     assert report["active_model_alias"] == "champion"
     assert report["action"] == "KEEP_BASELINE_MODEL"
+
+    assert report["processed_inference_ids"] == [1, 2, 3]
+    assert report["processed_input_count"] == 3
 
     assert "monitoring.py" in fake_pipeline["calls"]
     assert "train2.py" in fake_pipeline["calls"]
