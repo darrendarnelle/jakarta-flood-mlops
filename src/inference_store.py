@@ -6,7 +6,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-
 ROOT_DIR = Path(__file__).resolve().parent.parent
 
 DB_PATH = Path(
@@ -23,17 +22,18 @@ def get_connection():
     connection = sqlite3.connect(
         DB_PATH,
         timeout=30,
+        isolation_level=None,
     )
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA journal_mode=WAL")
+    connection.execute("PRAGMA busy_timeout=30000")
 
     return connection
 
 
 def initialize_database():
     with get_connection() as connection:
-        connection.execute(
-            """
+        connection.execute("""
             CREATE TABLE IF NOT EXISTS inference_logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 created_at TEXT NOT NULL,
@@ -44,10 +44,7 @@ def initialize_database():
                 features_json TEXT NOT NULL,
                 processed_at TEXT
             )
-            """
-        )
-
-        connection.commit()
+        """)
 
 
 def log_inference(
@@ -59,7 +56,6 @@ def log_inference(
 ):
     initialize_database()
 
-    # Convert NumPy and other numeric values into JSON-safe values.
     safe_features = {
         str(key): float(value)
         for key, value in features.items()
@@ -85,18 +81,27 @@ def log_inference(
                 request_date,
                 station_name,
                 int(prediction),
-                (
-                    float(probability)
-                    if probability is not None
-                    else None
-                ),
+                float(probability) if probability is not None else None,
                 json.dumps(safe_features),
             ),
         )
 
-        connection.commit()
-
         return cursor.lastrowid
+
+
+def get_unprocessed_count() -> int:
+    initialize_database()
+
+    with get_connection() as connection:
+        row = connection.execute(
+            """
+            SELECT COUNT(*) AS total
+            FROM inference_logs
+            WHERE processed_at IS NULL
+            """
+        ).fetchone()
+
+    return int(row["total"])
 
 
 def get_unprocessed_inferences():
@@ -138,7 +143,10 @@ def mark_inferences_processed(inference_ids: list[int]):
     initialize_database()
 
     processed_at = datetime.now(timezone.utc).isoformat()
-    placeholders = ",".join("?" for _ in inference_ids)
+
+    placeholders = ",".join(
+        "?" for _ in inference_ids
+    )
 
     with get_connection() as connection:
         connection.execute(
@@ -146,13 +154,12 @@ def mark_inferences_processed(inference_ids: list[int]):
             UPDATE inference_logs
             SET processed_at = ?
             WHERE id IN ({placeholders})
+            AND processed_at IS NULL
             """,
             [processed_at, *inference_ids],
         )
 
-        connection.commit()
-
 
 if __name__ == "__main__":
     initialize_database()
-    print(f"Inference database initialized: {DB_PATH}")
+    print("Inference database initialized:", DB_PATH)
