@@ -10,31 +10,44 @@ from mlflow.tracking import MlflowClient
 
 from mlflow_config import configure_mlflow
 
+from src.inference_store import mark_inferences_processed
+
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
+
 PYTHON = sys.executable
 
 MONITORING_SCRIPT = ROOT_DIR / "src" / "monitoring.py"
 RETRAINING_SCRIPT = ROOT_DIR / "src" / "train2.py"
-QUALITY_GATE_SCRIPT = ROOT_DIR / "src" / "retraining_quality_gate.py"
+
+QUALITY_GATE_SCRIPT = (
+    ROOT_DIR / "src" / "retraining_quality_gate.py"
+)
+
 REGISTRY_SCRIPT = ROOT_DIR / "src" / "model_registry.py"
+
+EXPORT_SCRIPT = ROOT_DIR / "src" / "export_champion.py"
 
 MONITORING_REPORT = (
     ROOT_DIR / "reports" / "monitoring" / "drift_report.json"
 )
+
 QUALITY_REPORT = (
     ROOT_DIR / "reports" / "retraining" / "quality_gate_report.json"
 )
+
 RETRAINED_MODEL = (
     ROOT_DIR / "models" / "retraining" /
     "best_flood_model_retrained.joblib"
 )
+
 PIPELINE_REPORT = (
     ROOT_DIR / "reports" / "pipeline" / "pipeline_report.json"
 )
 
 LOCAL_MODEL_NAME = "JakartaFloodModel"
 UC_MODEL_NAME = "workspace.default.JakartaFloodModel"
+
 CHAMPION_ALIAS = "champion"
 
 
@@ -55,6 +68,7 @@ def get_model_name():
 
 def get_mlflow_client():
     tracking_uri = configure_mlflow(ROOT_DIR)
+
     registry_uri = mlflow.get_registry_uri()
 
     client = MlflowClient(
@@ -84,6 +98,7 @@ def get_champion_version():
 
     except MlflowException as error:
         message = str(error).lower()
+
         error_code = str(
             getattr(error, "error_code", "")
         )
@@ -136,7 +151,7 @@ def read_json(path: Path):
 
 def main():
     print("=" * 55)
-    print("JAKARTA FLOOD MLOPS PIPELINE")
+    print("JAKARTA FLOOD AUTOMATIC MLOPS PIPELINE")
     print("=" * 55)
 
     report = {
@@ -150,15 +165,15 @@ def main():
         "previous_champion_version": None,
         "registered_model_version": None,
         "active_model_alias": None,
+        "processed_inference_ids": [],
         "action": None,
     }
 
     try:
-        # STEP 1: DATA DRIFT MONITORING
+        # STEP 1: MONITORING
         print("\n[STEP 1] DATA DRIFT MONITORING")
 
-        if MONITORING_REPORT.exists():
-            MONITORING_REPORT.unlink()
+        MONITORING_REPORT.unlink(missing_ok=True)
 
         run_script(MONITORING_SCRIPT)
 
@@ -166,48 +181,64 @@ def main():
             MONITORING_REPORT
         )
 
-        if "retraining_required" not in monitoring_result:
-            raise ValueError(
-                "Monitoring report does not contain retraining_required."
-            )
-
-        drift_detected = monitoring_result[
+        drift_detected = monitoring_result.get(
             "retraining_required"
-        ]
+        )
 
         if not isinstance(drift_detected, bool):
             raise ValueError(
-                "retraining_required must be a boolean value."
+                "Invalid retraining_required value."
             )
+
+        inference_ids = monitoring_result.get(
+            "processed_inference_ids"
+        )
+
+        if not isinstance(inference_ids, list) or not inference_ids:
+            raise ValueError(
+                "Monitoring report has no inference IDs."
+            )
+
+        inference_ids = [
+            int(item)
+            for item in inference_ids
+        ]
 
         report["monitoring_status"] = (
             monitoring_result.get("status")
         )
 
-        # STEP 2: DRIFT DECISION
+        report["processed_inference_ids"] = inference_ids
+
+        # STEP 2: DECISION
         print("\n[STEP 2] DRIFT DECISION")
 
         if not drift_detected:
             print("No drift detected.")
-            print("Existing champion model remains active.")
+            print("Retraining skipped.")
 
             champion_version = get_champion_version()
 
             report["pipeline_status"] = "COMPLETED"
             report["model_registry_status"] = "UNCHANGED"
             report["registered_model"] = get_model_name()
-            report["registered_model_version"] = champion_version
+
+            report["registered_model_version"] = (
+                champion_version
+            )
+
             report["active_model_alias"] = (
                 CHAMPION_ALIAS
                 if champion_version is not None
                 else None
             )
+
             report["action"] = "KEEP_CURRENT_MODEL"
 
         else:
-            print("Drift detected. Retraining is required.")
+            print("Drift detected. Starting retraining.")
 
-            # STEP 3: MODEL RETRAINING
+            # STEP 3: RETRAINING
             print("\n[STEP 3] MODEL RETRAINING")
 
             run_script(
@@ -220,18 +251,17 @@ def main():
 
             report["retraining_executed"] = True
 
-            # STEP 4: RETRAINING QUALITY GATE
+            # STEP 4: QUALITY GATE
             print("\n[STEP 4] RETRAINING QUALITY GATE")
 
-            if QUALITY_REPORT.exists():
-                QUALITY_REPORT.unlink()
+            QUALITY_REPORT.unlink(missing_ok=True)
 
             try:
                 run_script(QUALITY_GATE_SCRIPT)
 
             except subprocess.CalledProcessError as error:
                 print(
-                    "Quality Gate returned a non-zero exit code:",
+                    "[PIPELINE] Quality Gate returned:",
                     error.returncode,
                 )
 
@@ -245,9 +275,9 @@ def main():
 
             if quality_status == "ERROR":
                 raise RuntimeError(
-                    "Retraining Quality Gate failed: "
+                    "Quality Gate error: "
                     + quality_result.get(
-                        "error",
+                        "reason",
                         "Unknown error",
                     )
                 )
@@ -257,7 +287,7 @@ def main():
                 "REJECTED",
             ):
                 raise ValueError(
-                    f"Invalid Quality Gate status: {quality_status}"
+                    "Invalid Quality Gate status."
                 )
 
             report["quality_gate_status"] = quality_status
@@ -269,13 +299,13 @@ def main():
                 ) is True
             )
 
-            # STEP 5: MODEL REGISTRY
+            # STEP 5: REGISTRY AND EXPORT
             if report["model_promotion_allowed"]:
                 print("\n[STEP 5] MODEL REGISTRY PROMOTION")
 
                 if not RETRAINED_MODEL.exists():
                     raise FileNotFoundError(
-                        "Approved retrained model artifact is missing."
+                        "Approved candidate model is missing."
                     )
 
                 previous_champion_version = (
@@ -304,14 +334,13 @@ def main():
 
                 if champion_version is None:
                     raise RuntimeError(
-                        "Champion alias could not be verified "
-                        "after promotion."
+                        "Champion alias could not be verified."
                     )
 
                 if champion_version == previous_champion_version:
                     raise RuntimeError(
-                        "Champion alias still points to the "
-                        "previous version. Promotion was not verified."
+                        "Champion alias still points to "
+                        "the previous model."
                     )
 
                 report["model_registry_status"] = "PROMOTED"
@@ -319,37 +348,68 @@ def main():
                 report["registered_model_version"] = (
                     champion_version
                 )
+
                 report["active_model_alias"] = CHAMPION_ALIAS
+
                 report["action"] = "PROMOTE_RETRAINED_MODEL"
 
+                # Export new champion for API deployment.
+                print("\n[STEP 6] EXPORT NEW CHAMPION")
+
+                run_script(EXPORT_SCRIPT)
+
                 print(
-                    "Previous champion version:",
+                    "Previous champion:",
                     previous_champion_version,
                 )
+
                 print(
-                    "New champion version:",
+                    "New champion:",
                     champion_version,
                 )
 
             else:
-                print("\n[STEP 5] MODEL PROMOTION REJECTED")
-                print("Previous champion model remains active.")
+                print("\n[STEP 5] CANDIDATE REJECTED")
+
+                print(
+                    "Previous champion remains active."
+                )
 
                 champion_version = get_champion_version()
 
                 report["model_registry_status"] = "UNCHANGED"
+
                 report["registered_model"] = get_model_name()
+
                 report["registered_model_version"] = (
                     champion_version
                 )
+
                 report["active_model_alias"] = (
                     CHAMPION_ALIAS
                     if champion_version is not None
                     else None
                 )
+
                 report["action"] = "KEEP_BASELINE_MODEL"
 
             report["pipeline_status"] = "COMPLETED"
+
+        # STEP 7: MARK INPUTS AS PROCESSED
+        # Only reached when monitoring and all required
+        # pipeline operations have completed successfully.
+        print("\n[STEP 7] MARK INPUTS AS PROCESSED")
+
+        mark_inferences_processed(inference_ids)
+
+        report["processed_input_count"] = len(
+            inference_ids
+        )
+
+        print(
+            "Processed API inputs:",
+            len(inference_ids),
+        )
 
     except Exception as error:
         report["pipeline_status"] = "ERROR"
@@ -374,6 +434,7 @@ def main():
         print("\n" + "=" * 55)
         print("PIPELINE FINAL RESULT")
         print("=" * 55)
+
         print(
             json.dumps(
                 report,
@@ -381,8 +442,7 @@ def main():
             )
         )
 
-        print("\nPipeline report saved:")
-        print(PIPELINE_REPORT)
+        print("\nPipeline report:", PIPELINE_REPORT)
 
     if report["pipeline_status"] == "ERROR":
         sys.exit(1)
