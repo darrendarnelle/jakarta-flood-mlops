@@ -10,19 +10,22 @@ from evidently import Report
 from evidently.presets import DataDriftPreset
 
 from src.preprocess import preprocess_dataframe
-from src.inference_store import (
-    get_unprocessed_inferences,
-    mark_inferences_processed,
-)
+from src.inference_store import get_unprocessed_inferences
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 
-RAW_DATA_PATH = ROOT_DIR / "data" / "raw" / "data_finish.csv"
+RAW_DATA_PATH = (
+    ROOT_DIR / "data" / "raw" / "data_finish.csv"
+)
 
-MODEL_PATH = ROOT_DIR / "models" / "deployment" / "champion_model.joblib"
+MODEL_PATH = (
+    ROOT_DIR / "models" / "deployment" / "champion_model.joblib"
+)
 
-REPORT_DIR = ROOT_DIR / "reports" / "monitoring"
+REPORT_DIR = (
+    ROOT_DIR / "reports" / "monitoring"
+)
 
 JSON_REPORT = REPORT_DIR / "drift_report.json"
 HTML_REPORT = REPORT_DIR / "drift_report.html"
@@ -42,8 +45,10 @@ def load_reference_data(feature_columns):
 
     processed = preprocess_dataframe(historical)
 
-    if "flood" in processed.columns:
-        processed = processed.drop(columns=["flood"])
+    processed = processed.drop(
+        columns=["flood"],
+        errors="ignore",
+    )
 
     reference = processed.reindex(
         columns=feature_columns,
@@ -60,7 +65,7 @@ def load_reference_data(feature_columns):
 
     if len(reference) < 2:
         raise ValueError(
-            "Not enough historical reference rows for monitoring."
+            "Not enough reference rows for monitoring."
         )
 
     return reference
@@ -169,7 +174,7 @@ def save_evidently_report(reference, current):
 
     except Exception as error:
         print(
-            "WARNING: Evidently HTML report could not be generated:",
+            "[MONITORING] Evidently report warning:",
             str(error),
         )
 
@@ -183,7 +188,7 @@ def main():
     )
 
     print("=" * 60)
-    print("JAKARTA FLOOD - REAL INFERENCE DATA MONITORING")
+    print("JAKARTA FLOOD - AUTOMATIC DATA DRIFT MONITORING")
     print("=" * 60)
 
     if not MODEL_PATH.exists():
@@ -192,35 +197,34 @@ def main():
         )
 
     model = joblib.load(MODEL_PATH)
-    feature_columns = list(model.feature_names_in_)
+
+    feature_columns = list(
+        model.feature_names_in_
+    )
 
     records = get_unprocessed_inferences()
 
     current_count = len(records)
 
-    print(f"\nUnprocessed API inputs: {current_count}")
-    print(
-        f"Minimum inputs required: {MINIMUM_CURRENT_ROWS}"
-    )
+    print("Pending API inputs:", current_count)
+    print("Minimum required:", MINIMUM_CURRENT_ROWS)
 
     if current_count < MINIMUM_CURRENT_ROWS:
-        print(
-            "\nNot enough API inputs yet. "
-            "Monitoring will wait for more real predictions."
+        raise ValueError(
+            "Not enough pending API inputs for monitoring."
         )
-        return
 
-    reference = load_reference_data(feature_columns)
+    reference = load_reference_data(
+        feature_columns
+    )
 
     current = load_current_data(
         records,
         feature_columns,
     )
 
-    print(f"\nHistorical reference rows: {len(reference)}")
-    print(f"Actual API input rows: {len(current)}")
-
-    print("\nRunning statistical drift detection...")
+    print("Reference rows:", len(reference))
+    print("Current API rows:", len(current))
 
     drift_results = detect_drift(
         reference,
@@ -248,12 +252,12 @@ def main():
         "status": status,
         "monitoring_type": "REAL_API_INFERENCE_DATA",
         "data_source": "SQLite inference_logs",
-        "reference_source": "Historical labeled dataset features",
+        "reference_source": "data/raw/data_finish.csv",
         "minimum_current_rows": MINIMUM_CURRENT_ROWS,
         "reference_rows": len(reference),
         "current_rows": len(current),
         "processed_inference_ids": [
-            record["id"]
+            int(record["id"])
             for record in records
         ],
         "method": "Kolmogorov-Smirnov two-sample test",
@@ -271,12 +275,12 @@ def main():
         ),
         "evidently_report_status": evidently_status,
         "html_report": str(HTML_REPORT),
-        "retraining_required": drift_detected,
+        "retraining_required": bool(drift_detected),
         "retraining_executed": False,
         "note": (
-            "Input drift monitoring only. "
-            "API predictions are not verified ground-truth labels "
-            "and must not be used as flood training labels."
+            "Monitoring uses API input features only. "
+            "API predictions are not verified ground-truth "
+            "flood labels."
         ),
     }
 
@@ -288,12 +292,10 @@ def main():
         encoding="utf-8",
     )
 
-    # Mark records as processed only after the monitoring JSON
-    # has been successfully written.
-    mark_inferences_processed([
-        record["id"]
-        for record in records
-    ])
+    # IMPORTANT:
+    # Do not mark inputs as processed here.
+    # The pipeline will mark them only after all required
+    # steps have completed successfully.
 
     print("\n========== MONITORING RESULT ==========")
     print(
@@ -304,18 +306,13 @@ def main():
     )
 
     if drift_detected:
-        print("\nDRIFT DETECTED!")
-        print(
-            "Action: Review incoming data and investigate "
-            "whether model evaluation or retraining is needed."
-        )
+        print("\nDRIFT DETECTED.")
+        print("Retraining will be triggered by the pipeline.")
     else:
         print("\nNO DRIFT DETECTED.")
-        print("Action: Keep the current model under monitoring.")
+        print("Retraining will be skipped.")
 
-    print("\nMonitoring completed.")
-    print(f"JSON report: {JSON_REPORT}")
-    print(f"HTML report: {HTML_REPORT}")
+    print("\nMonitoring report:", JSON_REPORT)
 
 
 if __name__ == "__main__":
