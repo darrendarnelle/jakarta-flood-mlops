@@ -9,7 +9,9 @@ import numpy as np
 import pandas as pd
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
+
+from src.inference_store import log_inference
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -17,12 +19,11 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 MODEL_PATH = Path(
     os.getenv(
         "MODEL_PATH",
-        str(ROOT_DIR / "models" / "deployment" / "champion_model.joblib")
+        str(ROOT_DIR / "models" / "deployment" / "champion_model.joblib"),
     )
 )
 
 
-# Dataset station mapping
 STATIONS = {
     "Stasiun Klimatologi Banten": {
         "station_id": 96733,
@@ -55,15 +56,15 @@ NUMERIC_MEDIANS = {
     "ff_avg": 2.0,
 }
 
+
 WIND_DIRECTIONS = {
     "C", "E", "N", "NE", "NW",
-    "S", "SE", "SW", "W", "UNKNOWN"
+    "S", "SE", "SW", "W", "UNKNOWN",
 }
 
 
 class WeatherInput(BaseModel):
     date: date
-
     station_name: str
 
     Tn: Optional[float] = None
@@ -86,7 +87,6 @@ app = FastAPI(
 )
 
 
-# Load model once when the API starts
 if not MODEL_PATH.exists():
     raise FileNotFoundError(
         f"Champion model not found: {MODEL_PATH}. "
@@ -95,7 +95,6 @@ if not MODEL_PATH.exists():
 
 model = joblib.load(MODEL_PATH)
 
-# Exact training feature schema
 FEATURE_COLUMNS = list(model.feature_names_in_)
 
 
@@ -120,7 +119,6 @@ def preprocess_input(data: WeatherInput) -> pd.DataFrame:
             f"Invalid wind direction: {wind_direction}"
         )
 
-    # Date features
     row = {
         "year": data.date.year,
         "month": data.date.month,
@@ -128,19 +126,22 @@ def preprocess_input(data: WeatherInput) -> pd.DataFrame:
         "dayofweek": data.date.weekday(),
     }
 
-    # Numeric weather features
     numeric_columns = [
-        "Tn", "Tx", "Tavg", "RH_avg", "RR",
-        "ss", "ff_x", "ddd_x", "ff_avg"
+        "Tn",
+        "Tx",
+        "Tavg",
+        "RH_avg",
+        "RR",
+        "ss",
+        "ff_x",
+        "ddd_x",
+        "ff_avg",
     ]
 
     for column in numeric_columns:
         value = getattr(data, column)
 
-        if value is None:
-            value = NUMERIC_MEDIANS[column]
-
-        if value in (8888, 9999):
+        if value is None or value in (8888, 9999):
             value = NUMERIC_MEDIANS[column]
 
         if not np.isfinite(value):
@@ -150,17 +151,13 @@ def preprocess_input(data: WeatherInput) -> pd.DataFrame:
 
         row[column] = value
 
-    # Station information
     row["station_id"] = station["station_id"]
-
-    # Categorical features
     row["ddd_car"] = wind_direction
     row["station_name"] = data.station_name
     row["region_name"] = station["region_name"]
 
     input_df = pd.DataFrame([row])
 
-    # Match the original training preprocessing
     encoded = pd.get_dummies(
         input_df,
         columns=[
@@ -172,7 +169,6 @@ def preprocess_input(data: WeatherInput) -> pd.DataFrame:
         dtype=int,
     )
 
-    # Match all 32 training features and their order
     encoded = encoded.reindex(
         columns=FEATURE_COLUMNS,
         fill_value=0,
@@ -218,6 +214,22 @@ def predict(data: WeatherInput):
 
             probability = float(
                 probabilities[positive_class_index]
+            )
+
+        # Save the actual API input for future drift monitoring.
+        # A logging failure must not stop a valid prediction.
+        try:
+            log_inference(
+                request_date=data.date.isoformat(),
+                station_name=data.station_name,
+                prediction=prediction,
+                probability=probability,
+                features=input_df.iloc[0].to_dict(),
+            )
+        except Exception as logging_error:
+            print(
+                "WARNING: Failed to save inference log:",
+                str(logging_error),
             )
 
         return {
