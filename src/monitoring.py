@@ -9,8 +9,15 @@ from scipy.stats import ks_2samp
 from evidently import Report
 from evidently.presets import DataDriftPreset
 
-from src.preprocess import preprocess_dataframe
-from src.inference_store import get_unprocessed_inferences
+try:
+    # Import ketika dijalankan sebagai module
+    from .preprocess import preprocess_dataframe
+    from .inference_store import get_unprocessed_inferences
+
+except ImportError:
+    # Import ketika dijalankan langsung
+    from preprocess import preprocess_dataframe
+    from inference_store import get_unprocessed_inferences
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -292,12 +299,11 @@ def main():
         encoding="utf-8",
     )
 
-    # IMPORTANT:
-    # Do not mark inputs as processed here.
-    # The pipeline will mark them only after all required
-    # steps have completed successfully.
+    # Inputs are marked as processed by pipeline.py
+    # only after the required pipeline steps succeed.
 
     print("\n========== MONITORING RESULT ==========")
+
     print(
         json.dumps(
             monitoring_result,
