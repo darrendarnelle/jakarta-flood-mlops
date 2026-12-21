@@ -10,12 +10,9 @@ from evidently import Report
 from evidently.presets import DataDriftPreset
 
 try:
-    # Import ketika dijalankan sebagai module
     from .preprocess import preprocess_dataframe
     from .inference_store import get_unprocessed_inferences
-
 except ImportError:
-    # Import ketika dijalankan langsung
     from preprocess import preprocess_dataframe
     from inference_store import get_unprocessed_inferences
 
@@ -188,6 +185,41 @@ def save_evidently_report(reference, current):
         return f"ERROR: {error}"
 
 
+def save_insufficient_data_report(current_count):
+    monitoring_result = {
+        "status": "INSUFFICIENT_DATA",
+        "monitoring_type": "REAL_API_INFERENCE_DATA",
+        "data_source": "SQLite inference_logs",
+        "minimum_current_rows": MINIMUM_CURRENT_ROWS,
+        "current_rows": current_count,
+        "processed_inference_ids": [],
+        "retraining_required": False,
+        "retraining_executed": False,
+        "note": (
+            "Monitoring skipped because fewer than "
+            "100 unprocessed API inputs are available. "
+            "No drift conclusion was made."
+        ),
+    }
+
+    JSON_REPORT.write_text(
+        json.dumps(
+            monitoring_result,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    print("\n========== MONITORING RESULT ==========")
+
+    print(
+        json.dumps(
+            monitoring_result,
+            indent=2,
+        )
+    )
+
+
 def main():
     REPORT_DIR.mkdir(
         parents=True,
@@ -216,10 +248,18 @@ def main():
     print("Pending API inputs:", current_count)
     print("Minimum required:", MINIMUM_CURRENT_ROWS)
 
+    # Skip monitoring when there are not enough API inputs.
     if current_count < MINIMUM_CURRENT_ROWS:
-        raise ValueError(
-            "Not enough pending API inputs for monitoring."
+        print(
+            "[MONITORING] Not enough API inputs. "
+            "Monitoring skipped."
         )
+
+        save_insufficient_data_report(
+            current_count
+        )
+
+        return
 
     reference = load_reference_data(
         feature_columns
@@ -298,9 +338,6 @@ def main():
         ),
         encoding="utf-8",
     )
-
-    # Inputs are marked as processed by pipeline.py
-    # only after the required pipeline steps succeed.
 
     print("\n========== MONITORING RESULT ==========")
 
