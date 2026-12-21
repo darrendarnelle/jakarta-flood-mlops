@@ -1,3 +1,4 @@
+
 import json
 import os
 import subprocess
@@ -8,9 +9,15 @@ import mlflow
 from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
-from mlflow_config import configure_mlflow
+try:
+    # Import ketika dijalankan sebagai module
+    from .mlflow_config import configure_mlflow
+    from .inference_store import mark_inferences_processed
 
-from src.inference_store import mark_inferences_processed
+except ImportError:
+    # Import ketika dijalankan langsung dengan python src/pipeline.py
+    from mlflow_config import configure_mlflow
+    from inference_store import mark_inferences_processed
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
