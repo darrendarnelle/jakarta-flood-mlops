@@ -84,6 +84,21 @@ jobs:
             --model-path models/best_flood_model.joblib \
             --source baseline
 
+      # 7.1 EXPORT CHAMPION MODEL
+      - name: Export Champion Model
+        run: python src/export_champion.py
+
+      # 7.2 VERIFY CHAMPION MODEL
+      - name: Verify Champion Model
+        run: |
+          if [ ! -s models/deployment/champion_model.joblib ]; then
+            echo "::error::Champion model was not exported."
+            exit 1
+          fi
+
+          echo "Champion model successfully exported."
+          ls -lh models/deployment/champion_model.joblib
+
       # 8. GENERATE SIMULATED MONITORING DATA
       - name: Generate Simulated Monitoring Data
         run: python src/simulate_drift.py
