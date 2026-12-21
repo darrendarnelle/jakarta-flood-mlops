@@ -10,12 +10,9 @@ from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
 try:
-    # Import ketika dijalankan sebagai module
     from .mlflow_config import configure_mlflow
     from .inference_store import mark_inferences_processed
-
 except ImportError:
-    # Import ketika dijalankan langsung dengan python src/pipeline.py
     from mlflow_config import configure_mlflow
     from inference_store import mark_inferences_processed
 
@@ -173,6 +170,7 @@ def main():
         "registered_model_version": None,
         "active_model_alias": None,
         "processed_inference_ids": [],
+        "processed_input_count": 0,
         "action": None,
     }
 
@@ -201,9 +199,9 @@ def main():
             "processed_inference_ids"
         )
 
-        if not isinstance(inference_ids, list) or not inference_ids:
+        if not isinstance(inference_ids, list):
             raise ValueError(
-                "Monitoring report has no inference IDs."
+                "Invalid processed inference IDs."
             )
 
         inference_ids = [
@@ -211,16 +209,47 @@ def main():
             for item in inference_ids
         ]
 
-        report["monitoring_status"] = (
-            monitoring_result.get("status")
+        monitoring_status = monitoring_result.get(
+            "status"
         )
 
+        report["monitoring_status"] = monitoring_status
         report["processed_inference_ids"] = inference_ids
 
         # STEP 2: DECISION
         print("\n[STEP 2] DRIFT DECISION")
 
-        if not drift_detected:
+        if monitoring_status == "INSUFFICIENT_DATA":
+            print(
+                "Not enough API inputs. "
+                "Monitoring and retraining skipped."
+            )
+
+            champion_version = get_champion_version()
+
+            report["pipeline_status"] = (
+                "COMPLETED_WITHOUT_MONITORING"
+            )
+
+            report["model_registry_status"] = "UNCHANGED"
+
+            report["registered_model"] = get_model_name()
+
+            report["registered_model_version"] = (
+                champion_version
+            )
+
+            report["active_model_alias"] = (
+                CHAMPION_ALIAS
+                if champion_version is not None
+                else None
+            )
+
+            report["action"] = (
+                "SKIP_MONITORING_KEEP_CURRENT_MODEL"
+            )
+
+        elif not drift_detected:
             print("No drift detected.")
             print("Retraining skipped.")
 
@@ -360,7 +389,7 @@ def main():
 
                 report["action"] = "PROMOTE_RETRAINED_MODEL"
 
-                # Export new champion for API deployment.
+                # STEP 6: EXPORT NEW CHAMPION
                 print("\n[STEP 6] EXPORT NEW CHAMPION")
 
                 run_script(EXPORT_SCRIPT)
@@ -403,11 +432,11 @@ def main():
             report["pipeline_status"] = "COMPLETED"
 
         # STEP 7: MARK INPUTS AS PROCESSED
-        # Only reached when monitoring and all required
-        # pipeline operations have completed successfully.
+        # Do not mark anything when monitoring was skipped.
         print("\n[STEP 7] MARK INPUTS AS PROCESSED")
 
-        mark_inferences_processed(inference_ids)
+        if inference_ids:
+            mark_inferences_processed(inference_ids)
 
         report["processed_input_count"] = len(
             inference_ids
