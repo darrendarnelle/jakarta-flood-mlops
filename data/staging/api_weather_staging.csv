@@ -79,3 +79,7 @@ date,Tn,Tx,Tavg,RH_avg,RR,ss,ff_x,ddd_x,ff_avg,ddd_car,station_id,station_name,r
 2026-12-15,25.5,32.0,28.54,83.5,8.7,11.21,2.95,2.0,1.21,N,96741,Stasiun Meteorologi Maritim Tanjung Priok,Jakarta Utara
 2026-12-15,25.4,31.6,28.48,82.62,5.7,11.15,2.76,5.0,1.05,S,96745,Stasiun Meteorologi Kemayoran,Jakarta Pusat
 2026-12-15,25.5,32.0,28.49,83.5,8.7,11.21,2.95,2.0,1.21,N,96747,Halim Perdana Kusuma Jakarta,Jakarta Timur
+2026-12-16,25.9,31.2,27.78,86.75,17.1,5.57,2.13,171.0,1.23,S,96733,Stasiun Klimatologi Banten,Jakarta Selatan
+2026-12-16,26.1,31.8,27.95,86.04,15.0,4.39,2.37,235.0,1.33,S,96741,Stasiun Meteorologi Maritim Tanjung Priok,Jakarta Utara
+2026-12-16,26.0,31.3,27.88,86.79,17.1,5.57,2.13,171.0,1.23,S,96745,Stasiun Meteorologi Kemayoran,Jakarta Pusat
+2026-12-16,26.1,31.7,27.9,86.04,15.0,4.39,2.37,235.0,1.33,S,96747,Halim Perdana Kusuma Jakarta,Jakarta Timur
